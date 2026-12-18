@@ -2,7 +2,7 @@
 //  Metricas de dominio derivadas da timeline: conclusao, lead time e 1a entrega.
 // ==========================================================================
 
-import { PRODUCAO_ATIVA, MARCOS_ENTREGA, ETAPAS_PRE_ENTREGA, EM_ANDAMENTO } from './config.js';
+import { PRODUCAO_ATIVA, MARCOS_ENTREGA, ETAPAS_PRE_ENTREGA, EM_ANDAMENTO, LIST_CONCLUIDO } from './config.js';
 import { countBusinessDays, businessHoursRaw } from './core-time.js';
 import { round1 } from './core-util.js';
 
@@ -15,7 +15,7 @@ export function getConcludedAt(tl) {
   var concludedAt = null;
   for (var i = 0; i < tl.length; i++) {
     var name = tl[i].name ? tl[i].name.trim() : '';
-    if (name === 'Concluído 🏆') concludedAt = tl[i].enteredAt; // última vence
+    if (name === LIST_CONCLUIDO) concludedAt = tl[i].enteredAt; // última vence
   }
   return concludedAt;
 }

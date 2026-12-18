@@ -2,6 +2,11 @@
 //  Entrada/saida do browser: download de arquivos e carga sob demanda de libs.
 // ==========================================================================
 
+// Espera antes de liberar a URL temporária do arquivo (o download já começou).
+var OBJECT_URL_REVOKE_DELAY_MS = 1000;
+// Qualidade da imagem WEBP exportada (0–1): nítida e bem menor que PNG.
+var WEBP_QUALITY = 0.92;
+
 export function downloadCSV(filename, rows) {
   var csv = rows.map(function(row) {
     return row.map(function(cell) {
@@ -18,10 +23,7 @@ export function downloadCSV(filename, rows) {
   }).join('\r\n');
   var bom = '﻿';
   var blob = new Blob([bom + csv], { type: 'text/csv;charset=utf-8;' });
-  var url = URL.createObjectURL(blob);
-  var a = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  triggerDownload(blob, filename);
 }
 
 // ─── CARREGAMENTO PREGUIÇOSO DE LIBS (on-demand) ─
@@ -68,11 +70,11 @@ export function downloadCanvas(canvas, base) {
   canvas.toBlob(function(blob) {
     if (blob && blob.type === 'image/webp') { triggerDownload(blob, base + '.webp'); return; }
     canvas.toBlob(function(png) { if (png) triggerDownload(png, base + '.png'); }, 'image/png');
-  }, 'image/webp', 0.92);
+  }, 'image/webp', WEBP_QUALITY);
 }
 export function triggerDownload(blob, filename) {
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
   a.href = url; a.download = filename; a.click();
-  setTimeout(function() { URL.revokeObjectURL(url); }, 1000);
+  setTimeout(function() { URL.revokeObjectURL(url); }, OBJECT_URL_REVOKE_DELAY_MS);
 }

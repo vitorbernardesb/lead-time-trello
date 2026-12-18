@@ -77,14 +77,20 @@
   <p class="msg">Verificando conformidade…</p>
 </div>
 <script type="module">
-import { APP_KEY } from './js/trello-api.js';
+import { APP_KEY, APP_NAME } from './js/trello-api.js';
 import { escHtml } from './js/core-fmt.js';
 (function() {
-  var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: 'Lead Time Midiática' });
+  // Folga abaixo do conteúdo para a borda do aviso não ser cortada.
+  var WARNING_HEIGHT_PADDING_PX = 8;
+  // Altura mínima: esconde o aviso quando não há pendências, sem remover a
+  // seção do card.
+  var COLLAPSED_HEIGHT_PX = 1;
+
+  var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: APP_NAME });
   var content = document.getElementById('content');
 
   function adjustHeight() {
-    t.sizeTo(content.scrollHeight + 8);
+    t.sizeTo(content.scrollHeight + WARNING_HEIGHT_PADDING_PX);
   }
 
   t.render(function() {
@@ -93,7 +99,7 @@ import { escHtml } from './js/core-fmt.js';
       .then(function(missing) {
         if (!missing || missing.length === 0) {
           content.innerHTML = '';
-          t.sizeTo(1);
+          t.sizeTo(COLLAPSED_HEIGHT_PX);
           return;
         }
 

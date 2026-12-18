@@ -1,10 +1,21 @@
 // Cache de histórico fora do limite pequeno e síncrono de localStorage.
+// Nome/versão/store do IndexedDB: mudar qualquer um faz o navegador ignorar o
+// cache já salvo (todos os usuários recarregariam o histórico do zero).
+const HISTORY_DB_NAME = 'midiatica-history';
+const HISTORY_DB_VERSION = 1;
+const HISTORY_STORE = 'cache';
+// Máximo de actions por página aceito pela API do Trello (limit=1000).
+const ACTIONS_PAGE_SIZE = 1000;
+// Acima deste nº de cards sem cache, ler o histórico do board inteiro (poucas
+// páginas) sai mais barato que uma chamada por card.
+const BOARD_SCAN_THRESHOLD = 12;
+
 const memory = new Map();
 let database;
 function openDatabase() {
   if (!database) database = new Promise((resolve, reject) => {
-    const request = indexedDB.open('midiatica-history', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('cache');
+    const request = indexedDB.open(HISTORY_DB_NAME, HISTORY_DB_VERSION);
+    request.onupgradeneeded = () => request.result.createObjectStore(HISTORY_STORE);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('Armazenamento bloqueado'));
@@ -16,7 +27,7 @@ export async function readHistoryCache(key) {
   try {
     const db = await openDatabase();
     const value = await new Promise((resolve, reject) => {
-      const request = db.transaction('cache').objectStore('cache').get(key);
+      const request = db.transaction(HISTORY_STORE).objectStore(HISTORY_STORE).get(key);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -32,8 +43,8 @@ export async function writeHistoryCache(key, value) {
   try {
     const db = await openDatabase();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction('cache', 'readwrite');
-      tx.objectStore('cache').put(value, key);
+      const tx = db.transaction(HISTORY_STORE, 'readwrite');
+      tx.objectStore(HISTORY_STORE).put(value, key);
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('Gravação cancelada'));
     });
@@ -42,7 +53,7 @@ export async function writeHistoryCache(key, value) {
   }
 }
 
-const actionQuery = 'filter=updateCard:idList,createCard,copyCard&limit=1000&fields=id,type,date,data&memberCreator=false&member=false';
+const actionQuery = 'filter=updateCard:idList,createCard,copyCard&limit=' + ACTIONS_PAGE_SIZE + '&fields=id,type,date,data&memberCreator=false&member=false';
 // Só uma paginação COMPLETA pode alimentar o cache. Falhas não viram arrays vazios.
 export async function fetchActionPages(request, path, progress = () => {}) {
   let cursor;
@@ -52,7 +63,7 @@ export async function fetchActionPages(request, path, progress = () => {}) {
     if (!Array.isArray(page)) throw new Error('Histórico retornado em formato inválido');
     for (const action of page) unique.set(action.id || JSON.stringify(action), action);
     progress(pageNumber);
-    if (page.length < 1000) return [...unique.values()];
+    if (page.length < ACTIONS_PAGE_SIZE) return [...unique.values()];
     cursor = page.at(-1)?.id || page.at(-1)?.date;
     if (!cursor || seen.has(cursor)) throw new Error('Paginação do histórico não avançou');
     seen.add(cursor);
@@ -79,7 +90,7 @@ export async function loadCardHistories({ cards, boardId, request, cache = {}, s
   // Carga fria: histórico do board em poucas páginas, com fallback para cards cuja
   // criação é anterior à janela ou aconteceu em outro board.
   let grouped = new Map();
-  if (missing.length > 12) {
+  if (missing.length > BOARD_SCAN_THRESHOLD) {
     const wanted = new Set(missing.map(c => c.id));
     const actions = await fetchActionPages(request, '/boards/' + boardId + '/actions?' + actionQuery +
       '&since=' + encodeURIComponent(since), page => progress(completed, cards.length, page));

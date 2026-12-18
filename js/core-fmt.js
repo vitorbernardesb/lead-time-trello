@@ -2,7 +2,7 @@
 //  Formatacao para exibicao (pt-BR) e escape de HTML.
 // ==========================================================================
 
-import { round1 } from './core-util.js';
+import { round1, pad2 } from './core-util.js';
 
 // Escapa os 5 caracteres que podem encerrar uma tag ou um atributo HTML.
 // A versão anterior (textContent -> innerHTML) NÃO escapava aspas: um nome de
@@ -16,16 +16,17 @@ export function escHtml(value) {
 
 export function fmtDateTime(d) {
   d = new Date(d);
-  function p(n){ return String(n).padStart(2,'0'); }
-  return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear()+' '+p(d.getHours())+':'+p(d.getMinutes());
+  return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear()+' '+pad2(d.getHours())+':'+pad2(d.getMinutes());
 }
 
 export function fmtDateBR(d) {
   d = new Date(d);
-  function p(n){ return String(n).padStart(2,'0'); }
-  return p(d.getDate())+'/'+p(d.getMonth()+1)+'/'+d.getFullYear();
+  return pad2(d.getDate())+'/'+pad2(d.getMonth()+1)+'/'+d.getFullYear();
 }
 
-export function fmtHoras(h) { return String(h).replace('.', ',') + 'h'; }
-export function fmtDias(d)  { return String(d).replace('.', ',') + ' d.u.'; }
-export function fmtPct(p)   { return String(round1(p)).replace('.', ',') + '%'; }
+// Separador decimal brasileiro: 4.5 -> "4,5".
+function decimalComma(x) { return String(x).replace('.', ','); }
+
+export function fmtHoras(h) { return decimalComma(h) + 'h'; }
+export function fmtDias(d)  { return decimalComma(d) + ' d.u.'; }
+export function fmtPct(p)   { return decimalComma(round1(p)) + '%'; }

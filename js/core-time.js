@@ -8,10 +8,14 @@
 import { MIN_STAGE_MS } from './config.js';
 import { round1 } from './core-util.js';
 
+var MS_PER_SECOND = 1000;
+var MS_PER_HOUR = 3600000;
+var MS_PER_DAY = 86400000;
+
 export function countBusinessDays(from, to) {
   var s = new Date(from); s.setHours(0,0,0,0);
   var e = new Date(to);   e.setHours(0,0,0,0);
-  var totalDays = Math.round((e - s) / 86400000);
+  var totalDays = Math.round((e - s) / MS_PER_DAY);
   if (totalDays <= 0) return 0;
   var weeks = Math.floor(totalDays / 7);
   var remainder = totalDays % 7;
@@ -28,8 +32,8 @@ export function countBusinessDays(from, to) {
 // Jornada de trabalho considerada para "horas úteis" (seg–sex, fuso local).
 export var WORK_START_HOUR = 9;   // 09:00
 export var WORK_END_HOUR   = 18;  // 18:00 → 9h úteis/dia
-export function elapsedCalendarDays(from, to) { return round1((new Date(to) - new Date(from)) / 86400000); }
-export function elapsedCalendarHours(from, to) { return round1((new Date(to) - new Date(from)) / 3600000); }
+export function elapsedCalendarDays(from, to) { return round1((new Date(to) - new Date(from)) / MS_PER_DAY); }
+export function elapsedCalendarHours(from, to) { return round1((new Date(to) - new Date(from)) / MS_PER_HOUR); }
 
 // Horas úteis entre duas datas (SEM arredondar): soma a sobreposição com a janela
 // de trabalho de cada dia útil. Itera dia a dia (O(nº de dias)) — barato mesmo para
@@ -47,7 +51,7 @@ export function businessHoursRaw(from, to) {
       var dayEnd   = new Date(cursor); dayEnd.setHours(WORK_END_HOUR,0,0,0);
       var s = from > dayStart ? from : dayStart;
       var e = to   < dayEnd   ? to   : dayEnd;
-      if (e > s) total += (e - s) / 3600000;
+      if (e > s) total += (e - s) / MS_PER_HOUR;
     }
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -58,11 +62,12 @@ export function countBusinessHours(from, to) { return round1(businessHoursRaw(fr
 // Data de criação embutida no ID do card do Trello: os 4 primeiros bytes (8 hex)
 // são o timestamp Unix em segundos. Permite filtrar arquivados por data de criação
 // ANTES de buscar as actions deles (barra o histórico antigo sem custo de fetch).
+var TRELLO_ID_TIMESTAMP_HEX = 8;
 export function idToDate(id) {
-  if (!id || id.length < 8) return null;
-  var secs = parseInt(id.substring(0, 8), 16);
+  if (!id || id.length < TRELLO_ID_TIMESTAMP_HEX) return null;
+  var secs = parseInt(id.substring(0, TRELLO_ID_TIMESTAMP_HEX), 16);
   if (isNaN(secs)) return null;
-  return new Date(secs * 1000);
+  return new Date(secs * MS_PER_SECOND);
 }
 
 export function buildTimeline(actions) {

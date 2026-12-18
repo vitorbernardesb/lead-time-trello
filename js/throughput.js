@@ -1,13 +1,15 @@
 // Fonte única da vazão: um card só conta quando continua em Concluído e usa
 // exclusivamente sua última entrada nessa lista como data oficial de conclusão.
-export const CONCLUDED_LIST = 'Concluído 🏆';
+import { LIST_CONCLUIDO } from './config.js';
+import { pad2 } from './core-util.js';
+
+export const CONCLUDED_LIST = LIST_CONCLUIDO;
 export const APP_TIME_ZONE = 'America/Sao_Paulo';
 
 const dateParts = new Intl.DateTimeFormat('en-CA', {
   timeZone: APP_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit'
 });
 
-function pad2(value) { return String(value).padStart(2, '0'); }
 function partsKey(year, month, day) { return year + '-' + pad2(month) + '-' + pad2(day); }
 
 // Datas do Trello são instantes UTC. A conversão para dia civil acontece uma única

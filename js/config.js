@@ -8,43 +8,61 @@
 // (mantém badge, seção do card e dashboard consistentes).
 export var MIN_STAGE_MS = 600000;
 
+// ─── NOMES DAS LISTAS DO BOARD ─
+// Escritos UMA vez aqui. Os nomes têm emoji e precisam bater byte a byte com o
+// Trello: um erro de digitação em outro arquivo quebraria uma métrica sem aviso.
+export var LIST_PLANEJAMENTO       = 'Planejamento';
+export var LIST_CAPTACAO           = 'Captação de Imagem 🎥';
+export var LIST_URGENCIAS          = '🛑URGÊNCIAS🛑';
+export var LIST_A_FAZER            = 'A fazer 👇';
+export var LIST_EM_ANDAMENTO       = 'Em andamento 💪';
+export var LIST_ALTERACOES         = 'Alterações ✏️';
+export var LIST_ATRASOS            = '⚠️Atrasos⚠️';
+export var LIST_REVISAO_INTERNA    = 'Revisão Interna 🔎';
+export var LIST_REVISAO_EXTERNA    = 'Revisão Externa 🧐';
+export var LIST_REVISOES_EM_ATRASO = 'Revisões em Atraso ⏰';
+export var LIST_CONCLUIDO          = 'Concluído 🏆';
+
+// Ordem do fluxo (usada em tabelas, funil e configuração de SLA).
 export var FLOW_LISTS = [
-  'Planejamento',
-  'Captação de Imagem 🎥',
-  '🛑URGÊNCIAS🛑',
-  'A fazer 👇',
-  'Em andamento 💪',
-  'Alterações ✏️',
-  '⚠️Atrasos⚠️',
-  'Revisão Interna 🔎',
-  'Revisão Externa 🧐',
-  'Revisões em Atraso ⏰',
-  'Concluído 🏆'
+  LIST_PLANEJAMENTO,
+  LIST_CAPTACAO,
+  LIST_URGENCIAS,
+  LIST_A_FAZER,
+  LIST_EM_ANDAMENTO,
+  LIST_ALTERACOES,
+  LIST_ATRASOS,
+  LIST_REVISAO_INTERNA,
+  LIST_REVISAO_EXTERNA,
+  LIST_REVISOES_EM_ATRASO,
+  LIST_CONCLUIDO
 ];
 
+// Etapas em que o card está sendo produzido (fora do backlog e não concluído).
 export var PRODUCAO_ATIVA = [
-  'Captação de Imagem 🎥',
-  '🛑URGÊNCIAS🛑',
-  'A fazer 👇',
-  'Em andamento 💪',
-  'Alterações ✏️',
-  '⚠️Atrasos⚠️',
-  'Revisão Interna 🔎',
-  'Revisão Externa 🧐',
-  'Revisões em Atraso ⏰'
+  LIST_CAPTACAO,
+  LIST_URGENCIAS,
+  LIST_A_FAZER,
+  LIST_EM_ANDAMENTO,
+  LIST_ALTERACOES,
+  LIST_ATRASOS,
+  LIST_REVISAO_INTERNA,
+  LIST_REVISAO_EXTERNA,
+  LIST_REVISOES_EM_ATRASO
 ];
 
 // ─── TEMPO ATÉ PRIMEIRA ENTREGA (por Nível de Esforço) ─
-export var EM_ANDAMENTO    = 'Em andamento 💪';
+export var EM_ANDAMENTO = LIST_EM_ANDAMENTO;
 // "Entrega" = 1ª CHEGADA a um marco de entrega (revisão externa ou concluído).
 // Usar a CHEGADA (e não a saída de Revisão Interna) evita parar o cronômetro em
 // reprovações internas que voltam para retrabalho e captura cards que pulam a
 // revisão interna. Ver computePrimeiraEntrega.
-export var MARCOS_ENTREGA = ['Revisão Externa 🧐', 'Concluído 🏆'];
+export var MARCOS_ENTREGA = [LIST_REVISAO_EXTERNA, LIST_CONCLUIDO];
 // Etapas detalhadas no breakdown até a 1ª entrega. "Outras etapas" é um bucket
 // catch-all (URGÊNCIAS, Captação, Atrasos, etc.) para que a soma do breakdown
 // FECHE exatamente com o tempo total exibido — nada é descartado.
-export var ETAPAS_PRE_ENTREGA = ['Planejamento', 'A fazer 👇', 'Em andamento 💪', 'Alterações ✏️', 'Revisão Interna 🔎', 'Outras etapas'];
+export var ETAPA_OUTRAS = 'Outras etapas';
+export var ETAPAS_PRE_ENTREGA = [LIST_PLANEJAMENTO, LIST_A_FAZER, LIST_EM_ANDAMENTO, LIST_ALTERACOES, LIST_REVISAO_INTERNA, ETAPA_OUTRAS];
 // Níveis de esforço esperados no custom field "Nível de Esforço".
 export var NIVEIS_ESFORCO = ['BAIXO', 'MÉDIO', 'ALTO', 'MUITO ALTO'];
 // Data de início do indicador: só entram cards CRIADOS a partir daqui (abertos E
@@ -52,9 +70,27 @@ export var NIVEIS_ESFORCO = ['BAIXO', 'MÉDIO', 'ALTO', 'MUITO ALTO'];
 // antigos. Também limita o fetch de arquivados (não puxa histórico anterior a esta data).
 export var PRIMEIRA_ENTREGA_EPOCH = new Date('2026-05-04T00:00:00');
 
+// Sentinela "sem SLA" (a etapa nunca gera alerta de prazo).
+export var NO_SLA = 999;
+
+// SLA padrão (dias úteis) por etapa, declarado POR NOME: reordenar FLOW_LISTS
+// não troca o SLA de ninguém. DEFAULT_SLA é montado na ordem do fluxo, então a
+// ordem das chaves (usada na tela de configuração) é a mesma de FLOW_LISTS.
+var SLA_PADRAO_POR_ETAPA = {};
+SLA_PADRAO_POR_ETAPA[LIST_PLANEJAMENTO]       = 2;
+SLA_PADRAO_POR_ETAPA[LIST_CAPTACAO]           = 5;
+SLA_PADRAO_POR_ETAPA[LIST_URGENCIAS]          = 1;
+SLA_PADRAO_POR_ETAPA[LIST_A_FAZER]            = 3;
+SLA_PADRAO_POR_ETAPA[LIST_EM_ANDAMENTO]       = 5;
+SLA_PADRAO_POR_ETAPA[LIST_ALTERACOES]         = 2;
+SLA_PADRAO_POR_ETAPA[LIST_ATRASOS]            = 2;
+SLA_PADRAO_POR_ETAPA[LIST_REVISAO_INTERNA]    = 2;
+SLA_PADRAO_POR_ETAPA[LIST_REVISAO_EXTERNA]    = 3;
+SLA_PADRAO_POR_ETAPA[LIST_REVISOES_EM_ATRASO] = 2;
+SLA_PADRAO_POR_ETAPA[LIST_CONCLUIDO]          = NO_SLA;
+
 export var DEFAULT_SLA = {};
-var slaDefaults = [2, 5, 1, 3, 5, 2, 2, 2, 3, 2, 999];
-FLOW_LISTS.forEach(function(n, i) { DEFAULT_SLA[n] = slaDefaults[i]; });
+FLOW_LISTS.forEach(function(n) { DEFAULT_SLA[n] = SLA_PADRAO_POR_ETAPA[n]; });
 
 export var DEFAULTS = {
   // meta_leadtime      = meta de AGING (dias úteis na etapa atual) — KPI antigo, mantido

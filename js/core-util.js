@@ -13,6 +13,9 @@ export function debounce(fn, delay) {
 
 export function round1(x) { return Math.round(x * 10) / 10; }
 
+// Completa com zero à esquerda até 2 dígitos (dia, mês, hora, minuto).
+export function pad2(value) { return String(value).padStart(2, '0'); }
+
 // Desvio padrão populacional (volatilidade) de um array de números.
 export function stdDev(arr) {
   if (!arr || arr.length < 2) return 0;
