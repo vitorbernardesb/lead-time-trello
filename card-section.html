@@ -97,54 +97,47 @@
   <p class="msg">Carregando histórico…</p>
 </div>
 <script type="module">
-import { APP_KEY, TRELLO_TOKEN } from './js/trello-api.js';
-import { countBusinessDays, buildTimeline } from './js/core-time.js';
+import { APP_KEY, APP_NAME, TRELLO_TOKEN } from './js/trello-api.js';
+import { buildTimeline } from './js/core-time.js';
 import { escHtml } from './js/core-fmt.js';
+import { pad2 } from './js/core-util.js';
+import { computeSegments, mergeByStage, computeTotals } from './js/card-history.js';
 (function () {
-  var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: 'Lead Time Midiática' });
+  // Folga abaixo da tabela para o iframe não cortar a última linha.
+  var HEIGHT_PADDING_PX = 16;
+  // Válvula do selfUpdate: se o render disparado pelo t.set não chegar até
+  // aqui, libera renders legítimos futuros.
+  var SELF_UPDATE_RELEASE_MS = 1500;
+  var MINUTES_PER_HOUR = 60;
+  var DEFAULT_MODE = 'businessDays';
+
+  var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: APP_NAME });
   var content = document.getElementById('content');
   // switchMode grava leadTimeViewMode via t.set, o que dispara um novo t.render;
   // como o DOM já foi atualizado manualmente, esse render extra (com refetch das
   // actions) é suprimido uma única vez.
   var selfUpdate = false;
 
+  // attr = sufixo do atributo data-* que guarda o valor bruto de cada modo
+  // na célula (permite trocar de modo sem recalcular).
   var MODES = [
-    { key: 'businessDays', label: 'Dias úteis', header: 'Dias úteis' },
-    { key: 'elapsedDays', label: 'Dias corridos', header: 'Dias corridos' },
-    { key: 'workingHours', label: 'Horas úteis', header: 'Horas úteis' },
-    { key: 'elapsedHours', label: 'Horas corridas', header: 'Horas corridas' }
+    { key: 'businessDays', label: 'Dias úteis', header: 'Dias úteis', attr: 'bd' },
+    { key: 'elapsedDays', label: 'Dias corridos', header: 'Dias corridos', attr: 'ed' },
+    { key: 'workingHours', label: 'Horas úteis', header: 'Horas úteis', attr: 'wh' },
+    { key: 'elapsedHours', label: 'Horas corridas', header: 'Horas corridas', attr: 'eh' }
   ];
+
+  // Modo pela chave; desconhecido → o primeiro (Dias úteis).
+  function findMode(key) {
+    for (var mi = 0; mi < MODES.length; mi++) {
+      if (MODES[mi].key === key) return MODES[mi];
+    }
+    return MODES[0];
+  }
 
   function adjustHeight() {
     var height = content.scrollHeight;
-    t.sizeTo(height + 16);
-  }
-
-  // Janela de trabalho unificada com o dashboard (seg–sex, 09:00–18:00).
-  // Algoritmo por sobreposição diária (mesmo do dashboard): soma, para cada dia
-  // útil, a interseção do intervalo com a janela de trabalho. Retorna MINUTOS.
-  // Substitui a versão anterior que pulava uma hora inteira após a primeira
-  // hora parcial e usava janela divergente (08:00–18:00).
-  var WORK_START_HOUR = 9;
-  var WORK_END_HOUR = 18;
-
-  function countWorkingHours(from, to) {
-    from = new Date(from); to = new Date(to);
-    if (to <= from) return 0;
-    var totalMs = 0;
-    var cursor = new Date(from); cursor.setHours(0, 0, 0, 0);
-    while (cursor <= to) {
-      var dow = cursor.getDay();
-      if (dow !== 0 && dow !== 6) {
-        var dayStart = new Date(cursor); dayStart.setHours(WORK_START_HOUR, 0, 0, 0);
-        var dayEnd   = new Date(cursor); dayEnd.setHours(WORK_END_HOUR, 0, 0, 0);
-        var s = from > dayStart ? from : dayStart;
-        var e = to   < dayEnd   ? to   : dayEnd;
-        if (e > s) totalMs += (e - s);
-      }
-      cursor.setDate(cursor.getDate() + 1);
-    }
-    return Math.round(totalMs / 60000);
+    t.sizeTo(height + HEIGHT_PADDING_PX);
   }
 
   function formatBusinessDays(v) { return v + ' d.u.'; }
@@ -152,9 +145,9 @@ import { escHtml } from './js/core-fmt.js';
 
   function formatHHMM(totalMinutes) {
     if (totalMinutes < 0) totalMinutes = 0;
-    var h = Math.floor(totalMinutes / 60);
-    var m = totalMinutes % 60;
-    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+    var h = Math.floor(totalMinutes / MINUTES_PER_HOUR);
+    var m = totalMinutes % MINUTES_PER_HOUR;
+    return pad2(h) + ':' + pad2(m);
   }
 
   function formatWorkingHours(v) {
@@ -171,68 +164,8 @@ import { escHtml } from './js/core-fmt.js';
     elapsedHours: formatElapsedHours
   };
 
-  function computeSegments(stages) {
-    var now = new Date();
-    var segments = [];
-    for (var i = 0; i < stages.length; i++) {
-      var s = stages[i];
-      var end = s.leftAt || now;
-      var ms = end.getTime() - s.enteredAt.getTime();
-      segments.push({
-        name: s.name,
-        current: !s.leftAt,
-        businessDays: countBusinessDays(s.enteredAt, end),
-        elapsedDays: Math.floor(ms / 86400000),
-        workingHours: countWorkingHours(s.enteredAt, end),
-        elapsedHours: Math.round(ms / 60000)
-      });
-    }
-    return segments;
-  }
-
-  function mergeByStage(segments) {
-    var merged = [];
-    var indexMap = {};
-    for (var i = 0; i < segments.length; i++) {
-      var seg = segments[i];
-      if (indexMap.hasOwnProperty(seg.name)) {
-        var existing = merged[indexMap[seg.name]];
-        existing.businessDays += seg.businessDays;
-        existing.elapsedDays += seg.elapsedDays;
-        existing.workingHours += seg.workingHours;
-        existing.elapsedHours += seg.elapsedHours;
-        if (seg.current) existing.current = true;
-      } else {
-        indexMap[seg.name] = merged.length;
-        merged.push({
-          name: seg.name,
-          current: seg.current,
-          businessDays: seg.businessDays,
-          elapsedDays: seg.elapsedDays,
-          workingHours: seg.workingHours,
-          elapsedHours: seg.elapsedHours
-        });
-      }
-    }
-    return merged;
-  }
-
-  function computeTotals(segments) {
-    var totals = { businessDays: 0, elapsedDays: 0, workingHours: 0, elapsedHours: 0 };
-    for (var i = 0; i < segments.length; i++) {
-      totals.businessDays += segments[i].businessDays;
-      totals.elapsedDays += segments[i].elapsedDays;
-      totals.workingHours += segments[i].workingHours;
-      totals.elapsedHours += segments[i].elapsedHours;
-    }
-    return totals;
-  }
-
   function renderTable(segments, totals, mode) {
-    var modeObj = MODES[0];
-    for (var mi = 0; mi < MODES.length; mi++) {
-      if (MODES[mi].key === mode) { modeObj = MODES[mi]; break; }
-    }
+    var modeObj = findMode(mode);
     var fmt = FORMATTERS[modeObj.key];
 
     var html = '<div class="toggle-bar">';
@@ -264,14 +197,11 @@ import { escHtml } from './js/core-fmt.js';
   }
 
   function switchMode(newMode) {
-    var modeObj = MODES[0];
-    for (var mi = 0; mi < MODES.length; mi++) {
-      if (MODES[mi].key === newMode) { modeObj = MODES[mi]; break; }
-    }
+    var modeObj = findMode(newMode);
     var fmt = FORMATTERS[modeObj.key];
-    var dataAttr = { businessDays: 'bd', elapsedDays: 'ed', workingHours: 'wh', elapsedHours: 'eh' };
-    var attr = dataAttr[modeObj.key];
+    var attr = modeObj.attr;
 
+    // compara com newMode cru (não com modeObj.key), como sempre foi
     var btns = document.querySelectorAll('.toggle-btn');
     for (var i = 0; i < btns.length; i++) {
       btns[i].className = btns[i].getAttribute('data-mode') === newMode ? 'toggle-btn active' : 'toggle-btn';
@@ -290,7 +220,7 @@ import { escHtml } from './js/core-fmt.js';
       selfUpdate = true;
       // válvula de segurança: se o render disparado pelo t.set não chegar,
       // não deixa um render legítimo futuro ser engolido.
-      setTimeout(function() { selfUpdate = false; }, 1500);
+      setTimeout(function() { selfUpdate = false; }, SELF_UPDATE_RELEASE_MS);
       t.set('card', 'shared', 'leadTimeViewMode', newMode);
     } catch(e) { selfUpdate = false; }
   }
@@ -335,7 +265,7 @@ import { escHtml } from './js/core-fmt.js';
       t.get('card', 'shared', 'leadTimeViewMode').catch(function() { return null; })
     ]).then(function (results) {
       var actions = results[0];
-      var savedMode = results[1] || 'businessDays';
+      var savedMode = results[1] || DEFAULT_MODE;
 
       if (!actions || !actions.length) {
         content.innerHTML = '<p class="msg">Nenhum histórico encontrado para este card.</p>';
@@ -350,7 +280,7 @@ import { escHtml } from './js/core-fmt.js';
         return;
       }
 
-      var rawSegments = computeSegments(stages);
+      var rawSegments = computeSegments(stages, new Date());
       var merged = mergeByStage(rawSegments);
       var totals = computeTotals(rawSegments);
 

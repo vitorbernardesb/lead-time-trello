@@ -9,6 +9,7 @@ import { MIN_STAGE_MS } from './config.js';
 import { round1 } from './core-util.js';
 
 var MS_PER_SECOND = 1000;
+var MS_PER_MINUTE = 60000;
 var MS_PER_HOUR = 3600000;
 var MS_PER_DAY = 86400000;
 
@@ -35,14 +36,14 @@ export var WORK_END_HOUR   = 18;  // 18:00 → 9h úteis/dia
 export function elapsedCalendarDays(from, to) { return round1((new Date(to) - new Date(from)) / MS_PER_DAY); }
 export function elapsedCalendarHours(from, to) { return round1((new Date(to) - new Date(from)) / MS_PER_HOUR); }
 
-// Horas úteis entre duas datas (SEM arredondar): soma a sobreposição com a janela
-// de trabalho de cada dia útil. Itera dia a dia (O(nº de dias)) — barato mesmo para
-// etapas longas. A versão raw é usada para o breakdown FECHAR com o total (somar
-// valores já arredondados por etapa introduz drift; somamos raw e arredondamos 1x).
-export function businessHoursRaw(from, to) {
-  from = new Date(from); to = new Date(to);
-  if (to <= from) return 0;
-  var total = 0;
+// Percorre os dias úteis (seg–sex, fuso local) entre from e to e chama
+// onInterval(ms) com os MILISSEGUNDOS do intervalo que caem dentro da janela de
+// trabalho daquele dia (só quando > 0). Algoritmo por sobreposição diária,
+// O(nº de dias) — barato mesmo para etapas longas. É a ÚNICA definição de
+// "tempo útil": usada pelo dashboard (horas) e pelo verso do card (minutos).
+// (O verso antes tinha cópia própria, que pulava uma hora após a primeira hora
+// parcial e usava janela 08:00–18:00; a cópia foi unificada aqui.)
+function forEachWorkingInterval(from, to, onInterval) {
   var cursor = new Date(from); cursor.setHours(0,0,0,0);
   while (cursor <= to) {
     var dow = cursor.getDay();
@@ -51,13 +52,33 @@ export function businessHoursRaw(from, to) {
       var dayEnd   = new Date(cursor); dayEnd.setHours(WORK_END_HOUR,0,0,0);
       var s = from > dayStart ? from : dayStart;
       var e = to   < dayEnd   ? to   : dayEnd;
-      if (e > s) total += (e - s) / MS_PER_HOUR;
+      if (e > s) onInterval(e - s);
     }
     cursor.setDate(cursor.getDate() + 1);
   }
+}
+
+// Horas úteis entre duas datas (SEM arredondar). A versão raw é usada para o
+// breakdown FECHAR com o total (somar valores já arredondados por etapa introduz
+// drift; somamos raw e arredondamos 1x).
+export function businessHoursRaw(from, to) {
+  from = new Date(from); to = new Date(to);
+  if (to <= from) return 0;
+  var total = 0;
+  forEachWorkingInterval(from, to, function(ms) { total += ms / MS_PER_HOUR; });
   return total;
 }
 export function countBusinessHours(from, to) { return round1(businessHoursRaw(from, to)); }
+
+// Minutos úteis entre duas datas: soma os ms exatos e arredonda UMA vez no fim
+// (formato do verso do card, exibido como HH:MM).
+export function businessMinutes(from, to) {
+  from = new Date(from); to = new Date(to);
+  if (to <= from) return 0;
+  var totalMs = 0;
+  forEachWorkingInterval(from, to, function(ms) { totalMs += ms; });
+  return Math.round(totalMs / MS_PER_MINUTE);
+}
 
 // Data de criação embutida no ID do card do Trello: os 4 primeiros bytes (8 hex)
 // são o timestamp Unix em segundos. Permite filtrar arquivados por data de criação
