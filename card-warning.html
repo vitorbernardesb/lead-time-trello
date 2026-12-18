@@ -78,15 +78,10 @@
 </div>
 <script type="module">
 import { APP_KEY } from './js/trello-api.js';
+import { escHtml } from './js/core-fmt.js';
 (function() {
   var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: 'Lead Time Midiática' });
   var content = document.getElementById('content');
-
-  function escapeHtml(str) {
-    var el = document.createElement('span');
-    el.appendChild(document.createTextNode(str));
-    return el.innerHTML;
-  }
 
   function adjustHeight() {
     t.sizeTo(content.scrollHeight + 8);
@@ -107,7 +102,7 @@ import { APP_KEY } from './js/trello-api.js';
         missing.forEach(function(item) {
           html += '<div class="warning-item">' +
             '<span class="warning-dot"></span>' +
-            escapeHtml(item) + '</div>';
+            escHtml(item) + '</div>';
         });
         html += '</div>';
 

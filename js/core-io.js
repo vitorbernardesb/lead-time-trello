@@ -8,9 +8,9 @@ export function downloadCSV(filename, rows) {
       // {raw: '...'} pula o escape de fórmula (usado pelo =HYPERLINK intencional)
       var isRaw = cell && typeof cell === 'object' && cell.raw !== undefined;
       var s = String(isRaw ? cell.raw : (cell === null || cell === undefined ? '' : cell));
-      // anti formula-injection: célula iniciando com = + - @ vira texto no Excel
-      if (!isRaw && /^[=+\-@]/.test(s)) s = "'" + s;
-      if (s.indexOf(';') !== -1 || s.indexOf('"') !== -1 || s.indexOf('\n') !== -1) {
+      // anti formula-injection (OWASP): célula iniciando com = + - @ TAB ou CR vira texto no Excel
+      if (!isRaw && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+      if (s.indexOf(';') !== -1 || s.indexOf('"') !== -1 || s.indexOf('\n') !== -1 || s.indexOf('\r') !== -1) {
         s = '"' + s.replace(/"/g, '""') + '"';
       }
       return s;
@@ -26,24 +26,29 @@ export function downloadCSV(filename, rows) {
 
 // ─── CARREGAMENTO PREGUIÇOSO DE LIBS (on-demand) ─
 // Carregadas só ao clicar em exportar → zero impacto na renderização em tempo real.
-export function loadScriptOnce(src, globalName, cb) {
-  if (window[globalName]) return cb();
+// Hash de integridade (SRI) de cada biblioteca externa: o navegador recusa o
+// arquivo se o conteúdo servido pelo CDN não for exatamente este.
+// Ao trocar a versão de uma lib, o hash TEM de ser recalculado.
+var CDN_LIBS = {
+  xlsx:        { name: 'XLSX',        src: 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js',   global: 'XLSX',        integrity: 'sha384-OUW9euuUyxyHcAhTqbhI+Iyb8LMssXt/cpz0yXhs9UWG2/R/uaWdakx/4cfww7Vb' },
+  html2canvas: { name: 'html2canvas', src: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', global: 'html2canvas', integrity: 'sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H' },
+  jspdf:       { name: 'jsPDF',       src: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',         global: 'jspdf',       integrity: 'sha384-JcnsjUPPylna1s1fvi1u12X5qjY5OL56iySh75FdtrwhO/SWXgMjoVqcKyIIWOLk' }
+};
+
+function loadCdnLib(lib, cb) {
+  if (window[lib.global]) return cb();
   var s = document.createElement('script');
-  s.src = src;
+  s.src = lib.src;
+  s.integrity = lib.integrity;
+  s.crossOrigin = 'anonymous';
   s.onload = function() { cb(); };
-  s.onerror = function() { cb(new Error('Falha ao carregar ' + src)); };
+  // mensagem amigável (sem URL), igual à que o relatório do board já mostrava
+  s.onerror = function() { cb(new Error('Falha ao carregar biblioteca ' + lib.name + '.')); };
   document.head.appendChild(s);
 }
-export function loadXLSXLib(cb) {
-  loadScriptOnce('https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js', 'XLSX', cb);
-}
-export function loadHtml2Canvas(cb) {
-  loadScriptOnce('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas', cb);
-}
-
-export function loadJsPDF(cb) {
-  loadScriptOnce('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'jspdf', cb);
-}
+export function loadXLSXLib(cb)     { loadCdnLib(CDN_LIBS.xlsx, cb); }
+export function loadHtml2Canvas(cb) { loadCdnLib(CDN_LIBS.html2canvas, cb); }
+export function loadJsPDF(cb)       { loadCdnLib(CDN_LIBS.jspdf, cb); }
 
 // ─── FEEDBACK DE LOADING NOS BOTÕES (reutilizável) ─
 export function setBtnLoading(btn, on) {

@@ -4,9 +4,15 @@
 
 import { round1 } from './core-util.js';
 
-// elemento único reutilizado (antes: um <span> novo por chamada, milhares em tabelas grandes)
-var _escEl = document.createElement('span');
-export function escHtml(s) { _escEl.textContent = s; return _escEl.innerHTML; }
+// Escapa os 5 caracteres que podem encerrar uma tag ou um atributo HTML.
+// A versão anterior (textContent -> innerHTML) NÃO escapava aspas: um nome de
+// card com " saía de dentro de title="..." e criava atributos novos (XSS).
+var HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function escapeHtmlChar(ch) { return HTML_ESCAPES[ch]; }
+export function escHtml(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).replace(/[&<>"']/g, escapeHtmlChar);
+}
 
 export function fmtDateTime(d) {
   d = new Date(d);

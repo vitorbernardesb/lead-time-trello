@@ -12,14 +12,15 @@ import { APP_KEY, TRELLO_TOKEN, APP_NAME, apiUrl } from './js/trello-api.js';
 import { countBusinessDays, buildTimeline } from './js/core-time.js';
 import { validarTitulo } from './js/core-util.js';
 import { fmtDateTime } from './js/core-fmt.js';
+import { loadXLSXLib } from './js/core-io.js';
 /*
   ═══════════════════════════════════════════════════════
-  DEPLOY — após publicar esta versão:
-  1. Vá em Power-Ups → Lead Time Midiática → Desativar
-  2. Reative o Power-Up (on-enable pedirá scope read,write)
-  3. Peça a cada membro do board para abrir qualquer card
-     — o authorization-status detectará token antigo e
-     exibirá o botão "Autorizar" automaticamente.
+  AUTENTICAÇÃO — estado atual:
+  - Todas as chamadas à API do Trello usam APP_KEY + TRELLO_TOKEN
+    fixos em js/trello-api.js (não há fluxo "Autorizar" por usuário).
+  - 'authorization-status' sempre responde { authorized: true }.
+  - Pendência conhecida: o token fica no código servido; a troca do
+    modelo de autenticação será tratada numa etapa futura.
   ═══════════════════════════════════════════════════════
 */
 /*
@@ -765,20 +766,10 @@ import { fmtDateTime } from './js/core-fmt.js';
   //  EXPORTAÇÃO
   // ═══════════════════════════════════════════════
 
-  function loadXLSX(callback) {
-    if (typeof XLSX !== 'undefined') return callback();
-    var script = document.createElement('script');
-    script.src = 'https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js';
-    // NÃO usar `script.onload = callback` — o handler recebe o Event de load como 1º
-    // argumento, que chega no callback como `err` truthy e aborta a exportação mesmo
-    // quando a lib carregou. O wrapper descarta o Event (igual ao loadScriptOnce do dashboard).
-    script.onload = function() { callback(); };
-    script.onerror = function() { callback(new Error('Falha ao carregar biblioteca XLSX.')); };
-    document.head.appendChild(script);
-  }
-
+  // A biblioteca XLSX é carregada por js/core-io.js (mesmo carregador do dashboard,
+  // com verificação de integridade SRI e mensagem de erro amigável).
   function exportReport(t) {
-    return loadXLSX(function(err) {
+    return loadXLSXLib(function(err) {
       if (err) return t.alert({message: err.message, display: 'error', duration: 10});
       return _doExport(t);
     });

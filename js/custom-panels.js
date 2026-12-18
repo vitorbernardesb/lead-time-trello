@@ -216,10 +216,21 @@ export function createCP(deps) {
     }
 
     // ══════════ GRÁFICOS SVG (leves, interativos, na cor do painel) ══════════
+    // Converte o HTML de uma dica em texto puro (para aria-label e <title> do SVG).
+    // <template> é inerte: nada do conteúdo é executado ou carregado.
+    // Um único elemento reutilizado (mesmo padrão do escHtml antigo).
+    var plainTextTpl = document.createElement('template');
+    function htmlToPlainText(html) {
+      plainTextTpl.innerHTML = html;
+      return plainTextTpl.content.textContent;
+    }
+    // tip é HTML (ex.: '<b>Equipe</b>: 5'): data-tip leva o HTML para o tooltip
+    // visual; aria-label e <title> recebem só o texto, sem tags nem entidades.
     function seg(bId, tip, body) {
-      var interactive = bId ? ' role="button" tabindex="0" aria-label="' + escHtml(tip) + '"' : '';
+      var tipText = escHtml(htmlToPlainText(tip));
+      var interactive = bId ? ' role="button" tabindex="0" aria-label="' + tipText + '"' : '';
       return '<g class="cp-seg" data-b="' + (bId || '') + '" data-tip="' + escHtml(tip) + '"' + interactive + '>' + body +
-        '<title>' + escHtml(tip) + '</title></g>';
+        '<title>' + tipText + '</title></g>';
     }
     function emptyChart(msg) { return '<div class="cp-chart-empty">' + escHtml(msg || 'Sem dados no período.') + '</div>'; }
 

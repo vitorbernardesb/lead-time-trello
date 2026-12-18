@@ -3050,7 +3050,7 @@ import { createMSP } from './js/msproject.js';
           nota = (metricKey === 'kpi3'
             ? 'Série semanal calculada a partir da timeline de etapas dos próprios cards (retroativa)'
             : 'Série semanal calculada a partir da data de conclusão dos cards (retroativa)') +
-            ' — período ' + escHtml(periodoLabel) + '. Clique num ponto para ver os cards da semana.';
+            ' — período ' + periodoLabel + '. Clique num ponto para ver os cards da semana.';
         } else {
           // "Fotografia do momento": só existe registro semanal a partir de quando o
           // snapshot semanal começou. Em vez de recusar o período inteiro, RECORTA para
@@ -3070,7 +3070,7 @@ import { createMSP } from './js/msproject.js';
               '<span>É uma fotografia do momento — não é reconstruível no passado; a série cresce a cada acesso ao dashboard.</span>' +
               '<span>Para detalhe já disponível, veja <b>Vazão mensal</b>, <b>Tempo de entrega</b> ou <b>Tempo na etapa</b>.</span></div>';
           }
-          nota = 'Série semanal registrada' + (recortou ? ' a partir de ' + escHtml(formatBRDate(earliestWeekly)) + ' (início da coleta)' : '') + ' — período ' + escHtml(periodoLabel) + '.';
+          nota = 'Série semanal registrada' + (recortou ? ' a partir de ' + formatBRDate(earliestWeekly) + ' (início da coleta)' : '') + ' — período ' + periodoLabel + '.';
         }
       } else if (modo === 'day') {
         if (HIST_DERIVAVEL[metricKey]) {
@@ -3079,7 +3079,7 @@ import { createMSP } from './js/msproject.js';
           nota = (metricKey === 'kpi3'
             ? 'Série diária calculada a partir da timeline de etapas dos próprios cards (retroativa)'
             : 'Série diária calculada a partir da data de conclusão dos cards (retroativa)') +
-            ' — período ' + escHtml(periodoLabel) + '. Clique num ponto para ver os cards do dia.';
+            ' — período ' + periodoLabel + '. Clique num ponto para ver os cards do dia.';
         } else {
           // Mesma lógica de "recorte de cobertura" do semanal, agora com o snapshot
           // DIÁRIO (dailySnaps): só existe registro a partir de quando começou a ser
@@ -3099,13 +3099,13 @@ import { createMSP } from './js/msproject.js';
               '<span>É uma fotografia do momento — não é reconstruível no passado; a série cresce a cada acesso ao dashboard.</span>' +
               '<span>Enquanto isso, veja a evolução <b>semanal</b> acima.</span></div>';
           }
-          nota = 'Série diária registrada' + (recortouD ? ' a partir de ' + escHtml(formatBRDate(earliestDaily)) + ' (início da coleta)' : '') + ' — período ' + escHtml(periodoLabel) + '.';
+          nota = 'Série diária registrada' + (recortouD ? ' a partir de ' + formatBRDate(earliestDaily) + ' (início da coleta)' : '') + ' — período ' + periodoLabel + '.';
         }
       } else { // mensal: disponível para vazão, cuja fonte é retroativa
         if (metricKey !== 'kpi4') return CP.emptyChart('O agrupamento mensal está disponível para a vazão.');
         if (!cachedData) return CP.emptyChart('Sem dados carregados.');
         pts = histMonthlyThroughput(cachedData.cards, periodo.start, periodo.end);
-        nota = 'Série mensal calculada pela última conclusão dos cards — período ' + escHtml(periodoLabel) + '.';
+        nota = 'Série mensal calculada pela última conclusão dos cards — período ' + periodoLabel + '.';
       }
       if (!pts.length) return CP.emptyChart('Nenhum card concluído neste período.');
       // O lineChart do CP embute o `tip` num <title> SVG (tooltip nativo) já escapado —
@@ -3325,7 +3325,7 @@ import { createMSP } from './js/msproject.js';
         var val = config.sla && config.sla[n] !== undefined ? config.sla[n] : DEFAULT_SLA[n];
         html += '<div class="sla-row">';
         html += '<label for="sla_'+i+'">'+escHtml(n)+'</label>';
-        html += '<input type="number" id="sla_'+i+'" min="1" max="30" value="'+val+'" data-list="'+escHtml(n)+'">';
+        html += '<input type="number" id="sla_'+i+'" min="1" max="30" value="'+escHtml(val)+'" data-list="'+escHtml(n)+'">';
         html += '<span class="sla-unit">d.u.</span>';
         html += '</div>';
       });
@@ -3438,10 +3438,10 @@ import { createMSP } from './js/msproject.js';
     return '<div class="config-row">' +
       '<label for="'+id+'">'+label+'</label>' +
       '<div class="slider-row">' +
-        '<input type="range" id="'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+value+'" data-min="'+min+'" data-max="'+max+'" data-step="'+step+'">' +
+        '<input type="range" id="'+id+'" min="'+min+'" max="'+max+'" step="'+step+'" value="'+escHtml(value)+'" data-min="'+min+'" data-max="'+max+'" data-step="'+step+'">' +
         '<div class="num-input-wrap">' +
           '<button class="num-arrow" type="button" aria-label="Diminuir '+escHtml(label)+'" data-target="'+id+'" data-dir="-1">▼</button>' +
-          '<input type="number" class="num-input" aria-label="'+escHtml(label)+'" id="num-'+id+'" value="'+value+'" min="'+min+'" max="'+max+'" step="'+step+'">' +
+          '<input type="number" class="num-input" aria-label="'+escHtml(label)+'" id="num-'+id+'" value="'+escHtml(value)+'" min="'+min+'" max="'+max+'" step="'+step+'">' +
           '<button class="num-arrow" type="button" aria-label="Aumentar '+escHtml(label)+'" data-target="'+id+'" data-dir="1">▲</button>' +
         '</div>' +
         (unidade ? '<span class="slider-unit">'+unidade+'</span>' : '') +

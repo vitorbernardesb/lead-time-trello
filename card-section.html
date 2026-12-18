@@ -99,6 +99,7 @@
 <script type="module">
 import { APP_KEY, TRELLO_TOKEN } from './js/trello-api.js';
 import { countBusinessDays, buildTimeline } from './js/core-time.js';
+import { escHtml } from './js/core-fmt.js';
 (function () {
   var t = TrelloPowerUp.iframe({ appKey: APP_KEY, appName: 'Lead Time Midiática' });
   var content = document.getElementById('content');
@@ -113,12 +114,6 @@ import { countBusinessDays, buildTimeline } from './js/core-time.js';
     { key: 'workingHours', label: 'Horas úteis', header: 'Horas úteis' },
     { key: 'elapsedHours', label: 'Horas corridas', header: 'Horas corridas' }
   ];
-
-  function escapeHtml(str) {
-    var el = document.createElement('span');
-    el.appendChild(document.createTextNode(str));
-    return el.innerHTML;
-  }
 
   function adjustHeight() {
     var height = content.scrollHeight;
@@ -255,7 +250,7 @@ import { countBusinessDays, buildTimeline } from './js/core-time.js';
       var s = segments[i];
       var cls2 = s.current ? ' class="current"' : '';
       html += '<tr' + cls2 + '>';
-      html += '<td>' + escapeHtml(s.name) + '</td>';
+      html += '<td>' + escHtml(s.name) + '</td>';
       html += '<td class="time-val" data-bd="' + s.businessDays + '" data-ed="' + s.elapsedDays + '" data-wh="' + s.workingHours + '" data-eh="' + s.elapsedHours + '">' + fmt(s[modeObj.key]) + '</td>';
       html += '</tr>';
     }
