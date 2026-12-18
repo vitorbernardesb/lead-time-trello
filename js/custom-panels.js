@@ -13,7 +13,8 @@ import { uiIcon } from './ui-icons.js';
 import { NIVEIS_ESFORCO, PRIMEIRA_ENTREGA_EPOCH, DEFAULTS } from './config.js';
 import { t, cachedData } from './state.js';
 import { debounce, round1, mean, median } from './core-util.js';
-import { escHtml, fmtDateTime, fmtDateBR, fmtHoras, fmtDias } from './core-fmt.js';
+import { escHtml, fmtDateTime, fmtDateBR, fmtHoras, fmtDias, fmtPct, decimalComma } from './core-fmt.js';
+import { startOfWeekMonday, MS_PER_WEEK } from './core-time.js';
 import { loadHtml2Canvas, loadJsPDF, setBtnLoading, downloadCanvas } from './core-io.js';
 
 // Recebe do script principal apenas o que vive la (calculo de KPIs e recarga da
@@ -124,14 +125,8 @@ export function createCP(deps) {
     }
 
     // ── helpers numéricos/cor (derivados; não tocam o pipeline) ──
-    function nf(x) { return String(x).replace('.', ','); }
-    function pct1(x) { return nf(round1(x)) + '%'; }
-    function median(arr) {
-      if (!arr || !arr.length) return 0;
-      var s = arr.slice().sort(function(a, b) { return a - b; });
-      var m = Math.floor(s.length / 2);
-      return round1(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2);
-    }
+    // vírgula decimal SEM arredondar (o arredondamento, quando há, vem antes)
+    var nf = decimalComma;
     function hexToRgb(h) {
       h = String(h).replace('#', '');
       if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
@@ -410,14 +405,13 @@ export function createCP(deps) {
       // Concluídas por semana (segunda) dentro do período coberto pelos dados.
       var done = r.concluidas.filter(function(c) { return c.concludedAt; });
       if (!done.length) return emptyChart('Sem conclusões para plotar.');
-      function weekStart(d) { var x = new Date(d); x.setHours(0, 0, 0, 0); var day = (x.getDay() + 6) % 7; x.setDate(x.getDate() - day); return x; }
       var byWeek = {};
-      done.forEach(function(c) { var w = weekStart(c.concludedAt); var k = w.getTime(); (byWeek[k] = byWeek[k] || []).push(c); });
+      done.forEach(function(c) { var w = startOfWeekMonday(c.concludedAt); var k = w.getTime(); (byWeek[k] = byWeek[k] || []).push(c); });
       var keys = Object.keys(byWeek).map(Number).sort(function(a, b) { return a - b; });
       // preenche semanas vazias entre a primeira e a última (linha contínua)
       var pts = [];
       if (keys.length) {
-        var first = keys[0], last = keys[keys.length - 1], WEEK = 604800000;
+        var first = keys[0], last = keys[keys.length - 1], WEEK = MS_PER_WEEK;
         for (var k = first; k <= last; k += WEEK) {
           var cs = byWeek[k] || [];
           var dt = new Date(k);
@@ -441,9 +435,9 @@ export function createCP(deps) {
       var semRW = r.cards.filter(function(c) { return !c.hasRetrabalho; });
       var h = '<div class="cp-kpi-grid cp-kpi-6">';
       h += kpiCard('Atividades concluídas', r.nConcluidas + '', 'total no painel', r.concluidas, 'Concluídas — ' + pn);
-      h += kpiCard('Retrabalhos', r.retrabalhos + '', pct1(r.pctRetrabalho) + ' dos cards', r.comRetra, 'Cards com retrabalho — ' + pn);
-      h += kpiCard('Eficiência', pct1(r.eficiencia), 'cards sem retrabalho', semRW, 'Cards sem retrabalho — ' + pn);
-      h += kpiCard('Participação', pct1(r.participacao), 'do total do board', r.cards, 'Todos os cards — ' + pn);
+      h += kpiCard('Retrabalhos', r.retrabalhos + '', fmtPct(r.pctRetrabalho) + ' dos cards', r.comRetra, 'Cards com retrabalho — ' + pn);
+      h += kpiCard('Eficiência', fmtPct(r.eficiencia), 'cards sem retrabalho', semRW, 'Cards sem retrabalho — ' + pn);
+      h += kpiCard('Participação', fmtPct(r.participacao), 'do total do board', r.cards, 'Todos os cards — ' + pn);
       h += kpiCard('Tempo médio 1ª entrega', nf(round1(r.tempoMedio)) + '<span class="cp-unit">h úteis</span>', r.entregues.length + ' entregue(s)', r.entregues, 'Entregues — ' + pn);
       h += kpiCard('Tempo mediano 1ª entrega', nf(round1(r.tempoMediano)) + '<span class="cp-unit">h úteis</span>', 'resistente a outliers', r.entregues, 'Entregues — ' + pn);
       return h + '</div>';
@@ -484,17 +478,17 @@ export function createCP(deps) {
           '<td>' + fmtHoras(r.tempoMedio) + '</td>' +
           '<td>' + fmtHoras(r.tempoMediano) + '</td>' +
           '<td>' + r.retrabalhos + '</td>' +
-          '<td>' + pct1(r.pctRetrabalho) + '</td>' +
-          '<td>' + pct1(r.eficiencia) + '</td>' +
-          '<td>' + pct1(r.participacao) + '</td></tr>';
+          '<td>' + fmtPct(r.pctRetrabalho) + '</td>' +
+          '<td>' + fmtPct(r.eficiencia) + '</td>' +
+          '<td>' + fmtPct(r.participacao) + '</td></tr>';
       });
       h += '</tbody></table></div>';
       // gráficos comparativos (cores de cada painel + rótulos = codificação secundária)
       var atividades = rows.map(function(r) { return { label: r.panel.name.slice(0, 10), value: r.count, color: r.panel.color, bucketId: bucket('Todos os cards — ' + r.panel.name, r.cards), tip: '<b>' + escHtml(r.panel.name) + '</b>: ' + r.count + ' atividade(s)' }; });
-      var retra = rows.map(function(r) { return { label: r.panel.name.slice(0, 10), value: r.pctRetrabalho, color: r.panel.color, bucketId: bucket('Cards com retrabalho — ' + r.panel.name, r.comRetra), tip: '<b>' + escHtml(r.panel.name) + '</b>: ' + pct1(r.pctRetrabalho) + ' de retrabalho' }; });
+      var retra = rows.map(function(r) { return { label: r.panel.name.slice(0, 10), value: r.pctRetrabalho, color: r.panel.color, bucketId: bucket('Cards com retrabalho — ' + r.panel.name, r.comRetra), tip: '<b>' + escHtml(r.panel.name) + '</b>: ' + fmtPct(r.pctRetrabalho) + ' de retrabalho' }; });
       h += '<div class="cp-charts" style="margin-top:16px">';
       h += '<div class="cp-chart-card"><div class="cp-chart-title">Atividades por equipe</div><div class="cp-chart-sub">volume total</div>' + vBars(atividades) + '</div>';
-      h += '<div class="cp-chart-card"><div class="cp-chart-title">Percentual de retrabalho</div><div class="cp-chart-sub">quanto menor, melhor</div>' + hBars(retra, null, function(v) { return pct1(v); }) + '</div>';
+      h += '<div class="cp-chart-card"><div class="cp-chart-title">Percentual de retrabalho</div><div class="cp-chart-sub">quanto menor, melhor</div>' + hBars(retra, null, function(v) { return fmtPct(v); }) + '</div>';
       h += '</div></div>';
       return h;
     }
@@ -944,8 +938,8 @@ export function createCP(deps) {
           '<div style="margin-left:auto;font-size:13px;color:#75757F;">' + r.count + ' atividades · ' + p.values.length + ' etiquetas</div></div>';
         // KPIs
         var kpis = [
-          ['Concluídas', r.nConcluidas], ['Retrabalhos', r.retrabalhos], ['Eficiência', pct1(r.eficiencia)],
-          ['% retrabalho', pct1(r.pctRetrabalho)], ['Tempo médio', fmtHoras(r.tempoMedio)], ['Participação', pct1(r.participacao)]
+          ['Concluídas', r.nConcluidas], ['Retrabalhos', r.retrabalhos], ['Eficiência', fmtPct(r.eficiencia)],
+          ['% retrabalho', fmtPct(r.pctRetrabalho)], ['Tempo médio', fmtHoras(r.tempoMedio)], ['Participação', fmtPct(r.participacao)]
         ];
         h += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:16px;">';
         kpis.forEach(function(k) {

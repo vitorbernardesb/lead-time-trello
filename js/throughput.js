@@ -2,6 +2,7 @@
 // exclusivamente sua última entrada nessa lista como data oficial de conclusão.
 import { LIST_CONCLUIDO } from './config.js';
 import { pad2 } from './core-util.js';
+import { localDayKey } from './core-time.js';
 
 export const CONCLUDED_LIST = LIST_CONCLUIDO;
 export const APP_TIME_ZONE = 'America/Sao_Paulo';
@@ -46,8 +47,9 @@ export function monthlyThroughputTarget(monthlyTarget, now = new Date()) {
 }
 
 // Datas escolhidas na UI já são dias civis; não devem sofrer outra conversão de fuso.
+// Dia LOCAL selecionado no calendário (não converte fuso; ver conclusionDayKey).
 export function selectedDayKey(date) {
-  return partsKey(date.getFullYear(), date.getMonth() + 1, date.getDate());
+  return localDayKey(date);
 }
 
 function mondayKey(dayKey) {

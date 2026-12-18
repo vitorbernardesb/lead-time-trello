@@ -25,7 +25,7 @@ export function fmtDateBR(d) {
 }
 
 // Separador decimal brasileiro: 4.5 -> "4,5".
-function decimalComma(x) { return String(x).replace('.', ','); }
+export function decimalComma(x) { return String(x).replace('.', ','); }
 
 export function fmtHoras(h) { return decimalComma(h) + 'h'; }
 export function fmtDias(d)  { return decimalComma(d) + ' d.u.'; }

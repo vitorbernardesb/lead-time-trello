@@ -19,12 +19,14 @@ import { uiIcon } from './ui-icons.js';
 //  predecessoras, recursos, atribuições, calendário com feriados e campos
 //  customizados — coisas que a importação por planilha NÃO carrega.
 // ═══════════════════════════════════════════════════════════════════════════
-import { FLOW_LISTS, PRODUCAO_ATIVA, NIVEIS_ESFORCO, DEFAULT_SLA, DEFAULTS, COR_NIVEL } from './config.js';
+import { FLOW_LISTS, PRODUCAO_ATIVA, NIVEIS_ESFORCO, DEFAULT_SLA, DEFAULTS, COR_NIVEL,
+  LIST_PLANEJAMENTO, LIST_CAPTACAO, LIST_URGENCIAS, LIST_A_FAZER, LIST_EM_ANDAMENTO, LIST_ALTERACOES,
+  LIST_ATRASOS, LIST_REVISAO_INTERNA, LIST_REVISAO_EXTERNA, LIST_REVISOES_EM_ATRASO, LIST_CONCLUIDO } from './config.js';
 import { t, cachedData } from './state.js';
-import { debounce, round1, mean, median } from './core-util.js';
-import { WORK_START_HOUR, WORK_END_HOUR, countBusinessDays, businessHoursRaw } from './core-time.js';
+import { debounce, round1, mean, median, pad2 } from './core-util.js';
+import { WORK_START_HOUR, WORK_END_HOUR, MS_PER_HOUR, countBusinessDays, businessHoursRaw, localDayKey } from './core-time.js';
 import { getConcludedAt, computeLeadTime } from './core-metrics.js';
-import { escHtml, fmtDateTime, fmtHoras, fmtDias } from './core-fmt.js';
+import { escHtml, fmtDateTime, fmtHoras, fmtDias, decimalComma } from './core-fmt.js';
 import { downloadCSV, loadXLSXLib, setBtnLoading, triggerDownload } from './core-io.js';
 
 // `CP` entra por injecao (o modulo usa os modais dos Paineis Personalizados) —
@@ -47,16 +49,18 @@ export function createMSP(deps) {
     //   EXTERNA → bola com o cliente               → NÃO soma (espera externa)
     // "Concluído 🏆" não entra em nenhum bucket: é o marco final, não trabalho.
     // Reclassificar uma lista = mover o nome de array. Nada mais precisa mudar.
-    var ETAPAS_ATIVAS  = ['Captação de Imagem 🎥', 'Em andamento 💪', 'Alterações ✏️', 'Revisão Interna 🔎'];
-    var ETAPAS_EXTERNA = ['Revisão Externa 🧐'];
+    var ETAPAS_ATIVAS  = [LIST_CAPTACAO, LIST_EM_ANDAMENTO, LIST_ALTERACOES, LIST_REVISAO_INTERNA];
+    var ETAPAS_EXTERNA = [LIST_REVISAO_EXTERNA];
     // (o restante das FLOW_LISTS é fila por eliminação — ver temposDoCard)
 
     // % Complete por etapa do fluxo: progresso na esteira de produção.
-    var PCT_ETAPA = {
-      'Planejamento': 0, 'A fazer 👇': 10, '🛑URGÊNCIAS🛑': 10, 'Captação de Imagem 🎥': 25,
-      'Em andamento 💪': 40, '⚠️Atrasos⚠️': 40, 'Alterações ✏️': 55, 'Revisão Interna 🔎': 70,
-      'Revisão Externa 🧐': 90, 'Revisões em Atraso ⏰': 90, 'Concluído 🏆': 100
-    };
+    var PCT_ETAPA = {};
+    PCT_ETAPA[LIST_PLANEJAMENTO] = 0;        PCT_ETAPA[LIST_A_FAZER] = 10;
+    PCT_ETAPA[LIST_URGENCIAS] = 10;          PCT_ETAPA[LIST_CAPTACAO] = 25;
+    PCT_ETAPA[LIST_EM_ANDAMENTO] = 40;       PCT_ETAPA[LIST_ATRASOS] = 40;
+    PCT_ETAPA[LIST_ALTERACOES] = 55;         PCT_ETAPA[LIST_REVISAO_INTERNA] = 70;
+    PCT_ETAPA[LIST_REVISAO_EXTERNA] = 90;    PCT_ETAPA[LIST_REVISOES_EM_ATRASO] = 90;
+    PCT_ETAPA[LIST_CONCLUIDO] = 100;
 
     // Escala 0–1000 derivada do Nível de Esforço; +100 se vencido.
     // ATENÇÃO: isto mede ESFORÇO/URGÊNCIA, não importância de negócio. Desde a
@@ -175,10 +179,8 @@ export function createMSP(deps) {
     }
 
     function h2d(h) { return round1(h / HORAS_DIA); }                       // horas úteis → dias úteis
-    function nf(x) { return String(round1(x)).replace('.', ','); }
-    function chaveDia(d) {
-      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    }
+    // arredonda para 1 casa e usa vírgula decimal
+    function nf(x) { return decimalComma(round1(x)); }
 
     // ── Feriados (só o CALENDÁRIO do cronograma; os KPIs seguem sem feriados) ──
     // Páscoa por Meeus/Jones/Butcher → deriva Carnaval, Sexta-feira Santa e Corpus Christi.
@@ -205,7 +207,7 @@ export function createMSP(deps) {
       var mapa = {}, lista = [];
       for (var y = anoIni; y <= anoFim; y++) {
         feriadosDoAno(y).forEach(function(f) {
-          var k = chaveDia(f.d);
+          var k = localDayKey(f.d);
           if (!mapa[k]) { mapa[k] = f.nome; lista.push(f); }
         });
       }
@@ -221,7 +223,7 @@ export function createMSP(deps) {
     function ehDiaUtil(d, fer) {
       var dow = d.getDay();
       if (dow === 0 || dow === 6) return false;
-      return !fer.mapa[chaveDia(d)];
+      return !fer.mapa[localDayKey(d)];
     }
     function proximoInicioUtil(from, fer) {
       var d = new Date(from);
@@ -242,8 +244,8 @@ export function createMSP(deps) {
       if (rest <= 1e-6) return cursor;
       for (var guard = 0; guard < 6000 && rest > 1e-6; guard++) {
         var fimDia = new Date(cursor); fimDia.setHours(WORK_END_HOUR, 0, 0, 0);
-        var disp = (fimDia - cursor) / 3600000;
-        if (disp >= rest) return new Date(cursor.getTime() + rest * 3600000);
+        var disp = (fimDia - cursor) / MS_PER_HOUR;
+        if (disp >= rest) return new Date(cursor.getTime() + rest * MS_PER_HOUR);
         rest -= disp;
         var prox = new Date(cursor); prox.setDate(prox.getDate() + 1); prox.setHours(WORK_START_HOUR, 0, 0, 0);
         cursor = proximoInicioUtil(prox, fer);
@@ -281,7 +283,7 @@ export function createMSP(deps) {
           if (!r.primeiroAtivo) r.primeiroAtivo = ent;
         } else if (ETAPAS_EXTERNA.indexOf(nome) !== -1) {
           r.externaH += h;
-        } else if (nome !== 'Concluído 🏆') {
+        } else if (nome !== LIST_CONCLUIDO) {
           r.filaH += h;
         }
         if (!r.inicio && PRODUCAO_ATIVA.indexOf(nome) !== -1) r.inicio = ent;
@@ -624,8 +626,8 @@ export function createMSP(deps) {
       var val = validar(todas, est.tasks);
 
       var hoje = new Date();
-      var fileBase = 'cronograma_msproject_' + String(hoje.getDate()).padStart(2, '0') + '-' +
-        String(hoje.getMonth() + 1).padStart(2, '0') + '-' + hoje.getFullYear();
+      var fileBase = 'cronograma_msproject_' + pad2(hoje.getDate()) + '-' +
+        pad2(hoje.getMonth() + 1) + '-' + hoje.getFullYear();
 
       ultimoPacote = {
         atividades: todas, exportaveis: exportaveis, tasks: est.tasks,
@@ -691,7 +693,8 @@ export function createMSP(deps) {
     // ══════════════ 12. XML MSPDI ══════════════
     // A ORDEM dos elementos importa: o schema MSPDI é uma <sequence>. A ordem abaixo
     // segue a do XSD da Microsoft — trocar de lugar faz o Project recusar o arquivo.
-    function esc(s) {
+    // Escape de XML 1.0 (não de HTML): inclui &apos; e remove caracteres de controle.
+    function escXml(s) {
       return String(s === null || s === undefined ? '' : s)
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
@@ -699,15 +702,14 @@ export function createMSP(deps) {
     }
     function xdate(d) {
       d = new Date(d);
-      function p(n) { return String(n).padStart(2, '0'); }
-      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
-        'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+        'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
     }
     function isoDur(horas) {
       var min = Math.max(0, Math.round(horas * 60));
       return 'PT' + Math.floor(min / 60) + 'H' + (min % 60) + 'M0S';
     }
-    function hhmm(h) { return String(h).padStart(2, '0') + ':00:00'; }
+    function hhmm(h) { return pad2(h) + ':00:00'; }
 
     function xmlCalendario(fer) {
       var s = '<Calendars><Calendar><UID>1</UID><Name>Padrão Midiática</Name>' +
@@ -737,7 +739,7 @@ export function createMSP(deps) {
       var s = '<ExtendedAttributes>';
       EXT.concat([EXT_NUM]).forEach(function(e) {
         s += '<ExtendedAttribute><FieldID>' + e.fid + '</FieldID><FieldName>' + e.nome +
-          '</FieldName><Alias>' + esc(e.alias) + '</Alias></ExtendedAttribute>';
+          '</FieldName><Alias>' + escXml(e.alias) + '</Alias></ExtendedAttribute>';
       });
       return s + '</ExtendedAttributes>';
     }
@@ -745,10 +747,10 @@ export function createMSP(deps) {
     function xmlTarefa(t, wbs) {
       var a = t.ativ;
       var s = '<Task>';
-      s += '<UID>' + t.uid + '</UID><ID>' + t.id + '</ID><Name>' + esc(t.nome) + '</Name>';
+      s += '<UID>' + t.uid + '</UID><ID>' + t.id + '</ID><Name>' + escXml(t.nome) + '</Name>';
       s += '<Active>1</Active><Manual>0</Manual>';
       s += '<Type>' + (t.summary ? 1 : 0) + '</Type><IsNull>0</IsNull>';
-      s += '<WBS>' + esc(wbs) + '</WBS><OutlineNumber>' + esc(wbs) + '</OutlineNumber>';
+      s += '<WBS>' + escXml(wbs) + '</WBS><OutlineNumber>' + escXml(wbs) + '</OutlineNumber>';
       s += '<OutlineLevel>' + t.level + '</OutlineLevel>';
       s += '<Priority>' + (a ? a.prio : PRIO_PADRAO) + '</Priority>';
       if (t.start) s += '<Start>' + xdate(t.start) + '</Start>';
@@ -769,9 +771,9 @@ export function createMSP(deps) {
       s += '<ConstraintType>0</ConstraintType>';                  // As Soon As Possible
       if (!t.summary && a && a.deadline) s += '<Deadline>' + xdate(a.deadline) + '</Deadline>';
       if (!t.summary && a && a.card.url) {
-        s += '<Hyperlink>Abrir no Trello</Hyperlink><HyperlinkAddress>' + esc(a.card.url) + '</HyperlinkAddress>';
+        s += '<Hyperlink>Abrir no Trello</Hyperlink><HyperlinkAddress>' + escXml(a.card.url) + '</HyperlinkAddress>';
       }
-      if (!t.summary && a) s += '<Notes>' + esc(notasDe(a)) + '</Notes>';
+      if (!t.summary && a) s += '<Notes>' + escXml(notasDe(a)) + '</Notes>';
       if (t.pred) {
         s += '<PredecessorLink><PredecessorUID>' + t.pred +
           '</PredecessorUID><Type>1</Type><CrossProject>0</CrossProject><LinkLag>0</LinkLag><LagFormat>7</LagFormat></PredecessorLink>';
@@ -787,7 +789,7 @@ export function createMSP(deps) {
         ];
         EXT.forEach(function(e, i) {
           if (vals[i] === '' || vals[i] === null || vals[i] === undefined) return;
-          s += '<ExtendedAttribute><FieldID>' + e.fid + '</FieldID><Value>' + esc(vals[i]) + '</Value></ExtendedAttribute>';
+          s += '<ExtendedAttribute><FieldID>' + e.fid + '</FieldID><Value>' + escXml(vals[i]) + '</Value></ExtendedAttribute>';
         });
         // Number1: escala de esforço/urgência — informativa, fora do nivelamento.
         s += '<ExtendedAttribute><FieldID>' + EXT_NUM.fid + '</FieldID><Value>' + a.esforcoUrgencia + '</Value></ExtendedAttribute>';
@@ -807,8 +809,8 @@ export function createMSP(deps) {
       var s = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
       s += '<Project xmlns="http://schemas.microsoft.com/project">';
       s += '<SaveVersion>14</SaveVersion>';
-      s += '<Name>' + esc(p.fileBase + '.xml') + '</Name>';
-      s += '<Title>' + esc(p.projNome) + '</Title>';
+      s += '<Name>' + escXml(p.fileBase + '.xml') + '</Name>';
+      s += '<Title>' + escXml(p.projNome) + '</Title>';
       s += '<CreationDate>' + xdate(new Date()) + '</CreationDate>';
       s += '<ScheduleFromStart>1</ScheduleFromStart>';
       s += '<StartDate>' + xdate(p.projStart) + '</StartDate>';
@@ -834,7 +836,7 @@ export function createMSP(deps) {
 
       s += '<Resources>';
       p.recursos.forEach(function(r) {
-        s += '<Resource><UID>' + r.uid + '</UID><ID>' + r.uid + '</ID><Name>' + esc(r.nome) +
+        s += '<Resource><UID>' + r.uid + '</UID><ID>' + r.uid + '</ID><Name>' + escXml(r.nome) +
           '</Name><Type>1</Type><IsNull>0</IsNull><MaxUnits>1</MaxUnits><CalendarUID>1</CalendarUID></Resource>';
       });
       s += '</Resources>';

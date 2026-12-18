@@ -6,12 +6,13 @@
 // ==========================================================================
 
 import { MIN_STAGE_MS } from './config.js';
-import { round1 } from './core-util.js';
+import { round1, pad2 } from './core-util.js';
 
 var MS_PER_SECOND = 1000;
 var MS_PER_MINUTE = 60000;
-var MS_PER_HOUR = 3600000;
+export var MS_PER_HOUR = 3600000;
 var MS_PER_DAY = 86400000;
+export var MS_PER_WEEK = 7 * MS_PER_DAY;
 
 export function countBusinessDays(from, to) {
   var s = new Date(from); s.setHours(0,0,0,0);
@@ -167,6 +168,19 @@ export function isOverdue(due, dueComplete) {
   if (!due || dueComplete === true) return false;
   var d = new Date(due); d.setHours(0,0,0,0);
   return d < startOfToday();
+}
+
+// Segunda-feira 00:00 (fuso local) da semana de d — início de semana usado
+// nas séries semanais (dashboard e Análises Personalizadas).
+export function startOfWeekMonday(d) {
+  var x = new Date(d); x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+  return x;
+}
+
+// Chave "AAAA-MM-DD" do dia LOCAL de d (ordena cronologicamente como texto).
+export function localDayKey(d) {
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 
 // Mesma competência (mês+ano) entre duas datas — base do recorte mensal da vazão.
