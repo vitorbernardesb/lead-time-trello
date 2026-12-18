@@ -66,7 +66,8 @@
 
 <script type="module">
 import { uiIcon } from './js/ui-icons.js';
-import { TRELLO_TOKEN, apiUrl } from './js/trello-api.js';
+import { TRELLO_TOKEN } from './js/trello-api.js';
+import { createDashboardFetcher } from './js/trello-client.js';
 import { FLOW_LISTS, PRODUCAO_ATIVA, ETAPAS_PRE_ENTREGA, NIVEIS_ESFORCO, PRIMEIRA_ENTREGA_EPOCH, DEFAULT_SLA, DEFAULTS, COR_NIVEL } from './js/config.js';
 import { EXCLUSION_PREFIX, CARD_EXCLUSION_KEY, exclusionIds, legacyExclusionKeys, flaggedCardIds } from './js/indicator-scope.js';
 import { t, cachedData, setCachedData, ignoredIndicatorIds, setIgnoredIndicatorIds, renderedTabs, resetRenderedTabs } from './js/state.js';
@@ -516,90 +517,10 @@ import { createMSP } from './js/msproject.js';
   // backoff (reativo por natureza — sempre tarde demais para evitar o burst).
   // Agora toda chamada — burst inicial incluído — passa pela MESMA fila com
   // teto de disparos por segundo (proativo) além do teto de concorrência.
-  var API_CONCURRENCY = 4;
-  var API_RATE_PER_SEC = 6;
-  var API_MAX_RETRIES = 2;
-  var _apiQueue = [];
-  var _apiRunning = 0;
-  var _apiDispatchTimes = [];       // timestamps dos disparos na janela de 1s corrente
-  var _apiDrainScheduled = false;
-
-  function apiWithinRateBudget() {
-    var now = Date.now();
-    while (_apiDispatchTimes.length && now - _apiDispatchTimes[0] >= 1000) _apiDispatchTimes.shift();
-    return _apiDispatchTimes.length < API_RATE_PER_SEC;
-  }
-
-  function apiScheduleDrain() {
-    if (_apiDrainScheduled) return;
-    _apiDrainScheduled = true;
-    setTimeout(function() { _apiDrainScheduled = false; apiDrainQueue(); }, 120);
-  }
-
-  function apiRetry(item, delay) {
-    _apiRunning--;
-    setTimeout(function() { _apiQueue.unshift(item); apiDrainQueue(); }, delay);
-  }
-
-  function apiDispatch(item) {
-    fetch(apiUrl(item.url, item.token), { signal: AbortSignal.timeout(20000) })
-      .then(function(r) {
-        if (r.status === 401) {
-          console.error('[DASHBOARD] 401 Unauthorized — token expirado, url:', item.url.substring(0, 60));
-          _apiRunning--;
-          item.reject(new Error('401_UNAUTHORIZED'));
-          apiDrainQueue();
-          return;
-        }
-        if ((r.status === 429 || r.status >= 500) && item.attempt < API_MAX_RETRIES) {
-          item.attempt++;
-          var backoff = Math.min(1000 * Math.pow(2, item.attempt), 8000);
-          console.warn('[DASHBOARD] ' + r.status + ' retry', item.attempt, 'in', backoff + 'ms');
-          apiRetry(item, backoff);
-          return;
-        }
-        if (!r.ok) throw new Error('Trello HTTP ' + r.status);
-        return r.json().then(function(data) {
-          if (data && data.error && item.attempt < API_MAX_RETRIES) {
-            item.attempt++;
-            apiRetry(item, 1500 * item.attempt);
-            return;
-          }
-          _apiRunning--;
-          item.resolve(data);
-          apiDrainQueue();
-        });
-      })
-      .catch(function(err) {
-        if (err && err.message === '401_UNAUTHORIZED') { _apiRunning--; item.reject(err); apiDrainQueue(); return; }
-        if (item.attempt < API_MAX_RETRIES) {
-          item.attempt++;
-          var backoff = Math.min(1000 * Math.pow(2, item.attempt), 8000);
-          console.warn('[DASHBOARD] Network error, retry', item.attempt, ':', err.message || String(err));
-          apiRetry(item, backoff);
-        } else {
-          _apiRunning--;
-          item.reject(err);
-          apiDrainQueue();
-        }
-      });
-  }
-
-  function apiDrainQueue() {
-    while (_apiQueue.length > 0 && _apiRunning < API_CONCURRENCY) {
-      if (!apiWithinRateBudget()) { apiScheduleDrain(); return; }
-      _apiDispatchTimes.push(Date.now());
-      _apiRunning++;
-      apiDispatch(_apiQueue.shift());
-    }
-  }
-
-  function fetchWithRetry(url, token) {
-    return new Promise(function(resolve, reject) {
-      _apiQueue.push({ url: url, token: token, resolve: resolve, reject: reject, attempt: 0 });
-      apiDrainQueue();
-    });
-  }
+  // A mecânica da fila (4 simultâneas, 6/s, retentativas, timeout de 20 s)
+  // está em js/trello-client.js. Fica nesta posição: a primeira chamada
+  // acontece depois (loadRealtime no fim do script).
+  var fetchWithRetry = createDashboardFetcher();
 
   function fetchData(token, boardId, options) {
     options = options || {};
