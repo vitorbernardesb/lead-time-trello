@@ -14,6 +14,14 @@ import { validarTitulo } from './js/core-util.js';
 import { fmtDateTime } from './js/core-fmt.js';
 import { loadXLSXLib } from './js/core-io.js';
 import { createConnectorFetcher } from './js/trello-client.js';
+import {
+  FLOW_LISTS, DEFAULT_SLA, NO_SLA, LISTAS_FORA_DO_FLUXO,
+  LIST_PLANEJAMENTO, LIST_CAPTACAO, LIST_A_FAZER, LIST_EM_ANDAMENTO, LIST_ALTERACOES,
+  LIST_REVISAO_INTERNA, LIST_REVISAO_EXTERNA, LIST_REVISOES_EM_ATRASO, LIST_CONCLUIDO,
+  FIELD_STATUS_CONFORMIDADE, FIELD_PRIORIDADE, FIELD_RETRABALHOS,
+  OPT_CONFORMIDADE_COMPLETO, OPT_CONFORMIDADE_INCOMPLETO, OPT_PRIORIDADE_ALTO,
+  LABEL_CAPTACAO_REALIZADA
+} from './js/config.js';
 /*
   ═══════════════════════════════════════════════════════
   AUTENTICAÇÃO — estado atual:
@@ -50,36 +58,14 @@ import { createConnectorFetcher } from './js/trello-client.js';
   var ICON ='https://vitorbernardesb.github.io/lead-time-trello/icon.svg';
 
   var LISTAS_REVERTER_CONFORMIDADE = [
-    'Captação de Imagem 🎥',
-    'A fazer 👇',
-    'Em andamento 💪'
+    LIST_CAPTACAO,
+    LIST_A_FAZER,
+    LIST_EM_ANDAMENTO
   ];
 
   var LISTAS_PROTEGIDAS_35 = [
-    'Planejamento', 'Concluído 🏆', 'Revisão Interna 🔎',
-    'Revisão Externa 🧐', 'Revisões em Atraso ⏰'
-  ];
-
-  var LISTAS_FORA_DO_FLUXO = [
-    'Tarefas recorrentes - Vic 🫡',
-    'Tarefas recorrentes - Carol💻',
-    'Social Media 📲',
-    '🤑💰Tráfego Pago💰🤑',
-    'Informações 📣'
-  ];
-
-  var FLOW_LISTS = [
-    'Planejamento',
-    'Captação de Imagem 🎥',
-    '🛑URGÊNCIAS🛑',
-    'A fazer 👇',
-    'Em andamento 💪',
-    'Alterações ✏️',
-    '⚠️Atrasos⚠️',
-    'Revisão Interna 🔎',
-    'Revisão Externa 🧐',
-    'Revisões em Atraso ⏰',
-    'Concluído 🏆'
+    LIST_PLANEJAMENTO, LIST_CONCLUIDO, LIST_REVISAO_INTERNA,
+    LIST_REVISAO_EXTERNA, LIST_REVISOES_EM_ATRASO
   ];
 
   // ═══════════════════════════════════════════════
@@ -113,7 +99,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
         if (!Array.isArray(fields)) return null;
         var result = { conformidade: null, prioridade: null, savedAt: Date.now() };
         fields.forEach(function(field) {
-          if (field.name === 'Status de conformidade') {
+          if (field.name === FIELD_STATUS_CONFORMIDADE) {
             var options = {};
             if (Array.isArray(field.options)) {
               field.options.forEach(function(opt) {
@@ -122,7 +108,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
             }
             result.conformidade = { fieldId: field.id, options: options };
           }
-          if (field.name === 'Prioridade') {
+          if (field.name === FIELD_PRIORIDADE) {
             var pOpts = {};
             if (Array.isArray(field.options)) {
               field.options.forEach(function(opt) {
@@ -171,7 +157,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
   }
 
   function atualizarStatusConformidade(cardId, isConforme, conformidadeField, cfItems, token) {
-    var valorDesejado = isConforme ? 'Completo' : 'Incompleto';
+    var valorDesejado = isConforme ? OPT_CONFORMIDADE_COMPLETO : OPT_CONFORMIDADE_INCOMPLETO;
     var optionId = conformidadeField.options[valorDesejado];
     if (!optionId) return;
 
@@ -189,9 +175,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
 
     _conformidadeCache[cardId] = optionId;
     queuedFetch(
-      'https://api.trello.com/1/card/' + cardId +
-      '/customField/' + conformidadeField.fieldId + '/item' +
-      '?key=' + APP_KEY + '&token=' + token,
+      apiUrl('/card/' + cardId + '/customField/' + conformidadeField.fieldId + '/item', token),
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -617,17 +601,13 @@ import { createConnectorFetcher } from './js/trello-client.js';
   //  ABA ALERTAS
   // ═══════════════════════════════════════════════
 
-  var DEFAULT_SLA = {};
-  var slaDefaults = [2, 5, 1, 3, 5, 2, 2, 2, 3, 2, 999];
-  FLOW_LISTS.forEach(function(n, i) { DEFAULT_SLA[n] = slaDefaults[i]; });
-
   function sheetAlertas(cards, slaConfig, meta) {
     var sla = slaConfig || DEFAULT_SLA;
     var alerts = [];
     cards.forEach(function(c) {
       if (!c.currentListName) return;
       var limit = sla[c.currentListName];
-      if (limit === undefined || limit >= 999) return;
+      if (limit === undefined || limit >= NO_SLA) return;
       if (c.daysInCurrentList > limit) {
         alerts.push({
           name: c.name, list: c.currentListName, days: c.daysInCurrentList,
@@ -737,7 +717,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
         var retrabalhoField = null;
         if (Array.isArray(customFields)) {
           for (var fi = 0; fi < customFields.length; fi++) {
-            if (customFields[fi].name === 'Retrabalhos') { retrabalhoField = customFields[fi].id; break; }
+            if (customFields[fi].name === FIELD_RETRABALHOS) { retrabalhoField = customFields[fi].id; break; }
           }
         }
 
@@ -843,8 +823,8 @@ import { createConnectorFetcher } from './js/trello-client.js';
 
   function updateOverduePriority(t, card, actions, fields, token, currentListName) {
     var priority = fields && fields.prioridade;
-    if (currentListName !== 'Revisões em Atraso ⏰' || !priority ||
-        !priority.options || !priority.options.ALTO) return Promise.resolve();
+    if (currentListName !== LIST_REVISOES_EM_ATRASO || !priority ||
+        !priority.options || !priority.options[OPT_PRIORIDADE_ALTO]) return Promise.resolve();
 
     // Somente a última movimentação pode disparar esta regra.
     var latest = actions.filter(function(action) {
@@ -870,10 +850,10 @@ import { createConnectorFetcher } from './js/trello-client.js';
         .then(function(items) {
           if (!Array.isArray(items)) throw new Error('Resposta inválida dos campos personalizados');
           var current = items.find(function(item) { return item.idCustomField === priority.fieldId; });
-          if (current && current.idValue === priority.options.ALTO) return;
+          if (current && current.idValue === priority.options[OPT_PRIORIDADE_ALTO]) return;
           return queuedFetch(apiUrl('/card/' + card.id + '/customField/' + priority.fieldId + '/item', token), {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idValue: priority.options.ALTO })
+            body: JSON.stringify({ idValue: priority.options[OPT_PRIORIDADE_ALTO] })
           }).then(assertOk);
         }).then(function() {
           // Manter em memória mesmo se a persistência falhar evita repetir uma gravação concluída.
@@ -905,11 +885,11 @@ import { createConnectorFetcher } from './js/trello-client.js';
     var currentList = lists.find(function(l) { return l.id === card.idList; });
     var currentListName = currentList ? currentList.name.trim() : '';
     if (LISTAS_FORA_DO_FLUXO.indexOf(currentListName) !== -1) return;
-    var concluidoId = getListId(lists, 'Concluído 🏆');
-    var planejamentoId = getListId(lists, 'Planejamento');
+    var concluidoId = getListId(lists, LIST_CONCLUIDO);
+    var planejamentoId = getListId(lists, LIST_PLANEJAMENTO);
 
     // 1. dueComplete + fora de Concluído → mover p/ Concluído
-    if (card.dueComplete && currentListName !== 'Concluído 🏆' && concluidoId && cooled('moveConcluido')) {
+    if (card.dueComplete && currentListName !== LIST_CONCLUIDO && concluidoId && cooled('moveConcluido')) {
       queuedFetch(apiUrl('/cards/' + card.id, token), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ idList: concluidoId })
@@ -918,7 +898,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
     }
 
     // 2. Em Concluído + !dueComplete → marcar concluído
-    if (currentListName === 'Concluído 🏆' && !card.dueComplete && cooled('markComplete')) {
+    if (currentListName === LIST_CONCLUIDO && !card.dueComplete && cooled('markComplete')) {
       queuedFetch(apiUrl('/cards/' + card.id, token), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ dueComplete: true })
@@ -931,14 +911,14 @@ import { createConnectorFetcher } from './js/trello-client.js';
       var leftCaptacao = false;
       for (var i = 0; i < actions.length; i++) {
         if (actions[i].type === 'updateCard' && actions[i].data.listBefore &&
-            actions[i].data.listBefore.name.trim() === 'Captação de Imagem 🎥' &&
+            actions[i].data.listBefore.name.trim() === LIST_CAPTACAO &&
             (now - new Date(actions[i].date).getTime()) < AUTO_COOLDOWN) {
           leftCaptacao = true; break;
         }
       }
       if (leftCaptacao) {
-        var captLabel = labelsCache.labels.find(function(l) { return l.name === 'CAPTAÇÃO REALIZADA'; });
-        var alreadyHas = card.labels && card.labels.some(function(l) { return l.name === 'CAPTAÇÃO REALIZADA'; });
+        var captLabel = labelsCache.labels.find(function(l) { return l.name === LABEL_CAPTACAO_REALIZADA; });
+        var alreadyHas = card.labels && card.labels.some(function(l) { return l.name === LABEL_CAPTACAO_REALIZADA; });
         if (captLabel && !alreadyHas) {
           queuedFetch(apiUrl('/cards/' + card.id + '/idLabels', token), {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -954,7 +934,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
       var enteredAlt = false;
       for (var j = 0; j < actions.length; j++) {
         if (actions[j].type === 'updateCard' && actions[j].data.listAfter &&
-            actions[j].data.listAfter.name.trim() === 'Alterações ✏️' &&
+            actions[j].data.listAfter.name.trim() === LIST_ALTERACOES &&
             (now - new Date(actions[j].date).getTime()) < AUTO_COOLDOWN) {
           enteredAlt = true; break;
         }
@@ -1101,10 +1081,10 @@ import { createConnectorFetcher } from './js/trello-client.js';
           if (!hasPrio)   missingItems.push('Prioridade não definida');
 
           var LISTAS_SEM_CONFORMIDADE = [
-            'Revisão Interna 🔎',
-            'Revisão Externa 🧐',
-            'Revisões em Atraso ⏰',
-            'Concluído 🏆'
+            LIST_REVISAO_INTERNA,
+            LIST_REVISAO_EXTERNA,
+            LIST_REVISOES_EM_ATRASO,
+            LIST_CONCLUIDO
           ];
           var pularConformidade = LISTAS_SEM_CONFORMIDADE.indexOf(currentListName) !== -1 ||
             LISTAS_FORA_DO_FLUXO.indexOf(currentListName) !== -1;
@@ -1126,7 +1106,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
 
           var slaConfig = (cfg && cfg.sla) ? cfg.sla : DEFAULT_SLA;
           var slaLimite = slaConfig[currentListName];
-          if (tl.length && slaLimite && slaLimite < 999) {
+          if (tl.length && slaLimite && slaLimite < NO_SLA) {
             var daysInCurrentList = countBusinessDays(tl[tl.length - 1].enteredAt, new Date());
             if (daysInCurrentList > slaLimite) {
               var excess = daysInCurrentList - slaLimite;
@@ -1194,7 +1174,7 @@ import { createConnectorFetcher } from './js/trello-client.js';
         var card = res[0], lists = res[1];
         var currentList = lists.find(function(l) { return l.id === card.idList; });
         var currentListName = currentList ? currentList.name.trim() : '';
-        var isConcluido = currentListName === 'Concluído 🏆';
+        var isConcluido = currentListName === LIST_CONCLUIDO;
 
         if (card.dueComplete && !isConcluido && !_dueCompleteProcessed[card.id]) {
           _dueCompleteProcessed[card.id] = Date.now();

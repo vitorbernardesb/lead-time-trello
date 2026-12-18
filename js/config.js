@@ -23,6 +23,25 @@ export var LIST_REVISAO_EXTERNA    = 'Revisão Externa 🧐';
 export var LIST_REVISOES_EM_ATRASO = 'Revisões em Atraso ⏰';
 export var LIST_CONCLUIDO          = 'Concluído 🏆';
 
+// Listas que não fazem parte do fluxo de produção (sem automações nem conformidade).
+export var LISTAS_FORA_DO_FLUXO = [
+  'Tarefas recorrentes - Vic 🫡',
+  'Tarefas recorrentes - Carol💻',
+  'Social Media 📲',
+  '🤑💰Tráfego Pago💰🤑',
+  'Informações 📣'
+];
+
+// ─── CAMPOS PERSONALIZADOS, OPÇÕES E ETIQUETAS DO BOARD ─
+// Também precisam bater exatamente com o Trello.
+export var FIELD_STATUS_CONFORMIDADE   = 'Status de conformidade';
+export var FIELD_PRIORIDADE            = 'Prioridade';
+export var FIELD_RETRABALHOS           = 'Retrabalhos';
+export var OPT_CONFORMIDADE_COMPLETO   = 'Completo';
+export var OPT_CONFORMIDADE_INCOMPLETO = 'Incompleto';
+export var OPT_PRIORIDADE_ALTO         = 'ALTO';
+export var LABEL_CAPTACAO_REALIZADA    = 'CAPTAÇÃO REALIZADA';
+
 // Ordem do fluxo (usada em tabelas, funil e configuração de SLA).
 export var FLOW_LISTS = [
   LIST_PLANEJAMENTO,

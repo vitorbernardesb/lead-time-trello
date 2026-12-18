@@ -7,6 +7,8 @@ const source = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
 const logic = source.slice(source.indexOf('  var AUTO_COOLDOWN ='), source.indexOf('  function runAutomations('));
 const review = 'Revisões em Atraso ⏰';
 const now = Date.now();
+// Constantes do js/config.js usadas no trecho testado (carregadas no início do bloco assíncrono).
+let cfg;
 function movement(id, name = review, age = 1000) {
   return { id, type: 'updateCard', date: new Date(now - age).toISOString(), data: { listAfter: { id: name, name } } };
 }
@@ -17,6 +19,8 @@ function fixture(options = {}) {
     Date: class extends Date { static now() { return now; } },
     console: { warn() { errors++; } },
     apiUrl: p => p,
+    LIST_REVISOES_EM_ATRASO: cfg.LIST_REVISOES_EM_ATRASO,
+    OPT_PRIORIDADE_ALTO: cfg.OPT_PRIORIDADE_ALTO,
     assertOk: r => { if (!r.ok) throw Error('HTTP failure'); return r; },
     queuedFetch: async (url, init) => {
       if (init && init.method === 'PUT') {
@@ -52,6 +56,11 @@ function fixture(options = {}) {
 }
 
 (async () => {
+  cfg = await import('../js/config.js');
+  // Travas independentes: o fixture usa os literais, não as constantes.
+  assert.equal(cfg.LIST_REVISOES_EM_ATRASO, review);
+  assert.equal(cfg.OPT_PRIORIDADE_ALTO, 'ALTO');
+
   let f = fixture({ value: 'high' });
   await f.run();
   assert.equal(f.stats().writes, 0, 'Already high must not be written');
