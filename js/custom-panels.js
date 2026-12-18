@@ -103,6 +103,25 @@ export function createCP(deps) {
     // Filtro rápido (transiente, não persistido): subconjunto das etiquetas do painel.
     // Vazio = considera todas as etiquetas configuradas no painel (comportamento atual).
     function effectiveValues(p) { return (p.__filterSel && p.__filterSel.length) ? p.__filterSel : (p.values || []); }
+    // Valores que ainda existem em algum card do board (abertos, ignorados ou arquivados).
+    // Uma etiqueta apagada no Trello some de todos os cards, mas continua salva no painel:
+    // sem essa checagem ela ficava presa no painel e não aparecia no modal para desmarcar.
+    function knownValues(strat) {
+      if (!cachedData) return null;
+      var all = (cachedData.allCards || cachedData.cards || []).concat(cachedData.allArchived || cachedData.archived || []);
+      var set = {};
+      strat.options(all).forEach(function(o) { set[o.value] = true; });
+      return set;
+    }
+    function isStale(known, v) { return !!known && !known[v]; }
+    function removeValue(id, value) {
+      var p = byId(id); if (!p) return;
+      p.values = p.values.filter(function(v) { return v !== value; });
+      if (p.__filterSel) p.__filterSel = p.__filterSel.filter(function(v) { return v !== value; });
+      p.updatedAt = Date.now();
+      persist();
+      draw();
+    }
 
     // ── helpers numéricos/cor (derivados; não tocam o pipeline) ──
     function nf(x) { return String(x).replace('.', ','); }
@@ -142,7 +161,13 @@ export function createCP(deps) {
         panels = normalize(arr); loaded = true; return panels;
       }).catch(function() { panels = []; loaded = true; return panels; });
     }
-    function persist() { return t.set('board', 'shared', 'customPanels', panels).catch(function() {}); }
+    // Só os campos persistentes: estado de UI (__open, __filterSel…) não vai para o Trello.
+    function persist() {
+      return t.set('board', 'shared', 'customPanels', normalize(panels)).catch(function(err) {
+        console.warn('[PAINÉIS] Falha ao salvar:', err && err.message ? err.message : String(err));
+        t.alert({ message: 'Não foi possível salvar os painéis no Trello. A alteração vale só até recarregar.', display: 'error', duration: 6 });
+      });
+    }
 
     // ── COMPUTE de um painel — reutiliza integralmente o pipeline existente ──
     function computePanel(p) {
@@ -513,7 +538,15 @@ export function createCP(deps) {
               h += '</div>';
             }
             h += '<div class="cp-labels-row">';
+            var known = knownValues(strat);
             p.values.forEach(function(v) {
+              if (isStale(known, v)) {
+                // Não filtra (não há cards); só oferece a remoção do painel.
+                h += '<span class="cp-label-chip cp-label-stale" title="' + escHtml(strat.label) + ' não encontrada em nenhum card do board">' +
+                  '<span class="cp-lc-dot"></span>' + escHtml(v) + ' <small>(não encontrada)</small>' +
+                  '<button type="button" class="cp-chip-remove" data-act="removevalue" data-value="' + escHtml(v) + '" aria-label="Remover ' + escHtml(v) + ' do painel" title="Remover do painel">&times;</button></span>';
+                return;
+              }
               var sel = filterSel.indexOf(v) !== -1;
               h += '<span class="cp-label-chip' + (sel ? ' cp-label-sel' : '') + '" data-act="filterchip" data-value="' + escHtml(v) + '"><span class="cp-lc-dot"></span>' + escHtml(v) + '</span>';
             });
@@ -565,6 +598,7 @@ export function createCP(deps) {
           if (act === 'del') { e.stopPropagation(); deletePanel(id); return; }
           if (act === 'filterchip') { e.stopPropagation(); toggleFilterChip(id, actEl.getAttribute('data-value')); return; }
           if (act === 'clearfilter') { e.stopPropagation(); clearFilter(id); return; }
+          if (act === 'removevalue') { e.stopPropagation(); removeValue(id, actEl.getAttribute('data-value')); return; }
         }
         if (e.target.closest('#cp-refresh')) { loadRealtime(true); return; }
         if (e.target.closest('#cp-new') || e.target.closest('#cp-new-2')) { openConfig(null); return; }
@@ -626,9 +660,24 @@ export function createCP(deps) {
         : byId(id);
       if (!panel) return;
       configState = { panel: panel, isNew: isNew };
-      var opts = cachedData ? strategyOf(panel).options(cachedData.cards) : [];
       var over = getOverlay();
       var sel = panel.values.slice();
+      var opts = buildOptions();
+
+      // Opções do board + valores já salvos que não aparecem mais nos cards ativos:
+      // sem eles na lista, um valor apagado no Trello não tinha como ser desmarcado.
+      function buildOptions() {
+        if (!cachedData) return [];
+        var strat = strategyOf(panel);
+        var list = strat.options(cachedData.cards);
+        var listed = {};
+        list.forEach(function(o) { listed[o.value] = true; });
+        var known = knownValues(strat);
+        sel.forEach(function(v) {
+          if (!listed[v]) list.push({ value: v, count: 0, missing: true, stale: isStale(known, v) });
+        });
+        return list;
+      }
 
       function render() {
         var strat = strategyOf(panel);
@@ -676,9 +725,10 @@ export function createCP(deps) {
         opts.forEach(function(o) {
           if (q && o.value.toLowerCase().indexOf(q) === -1) return;
           var on = sel.indexOf(o.value) !== -1;
-          html += '<label class="cp-label-opt"><input type="checkbox" data-v="' + escHtml(o.value) + '"' + (on ? ' checked' : '') + '>' +
+          var note = o.missing ? ' <small class="cp-lo-missing">' + (o.stale ? 'não encontrada no board' : 'sem cards ativos') + '</small>' : '';
+          html += '<label class="cp-label-opt' + (o.missing ? ' cp-label-opt-missing' : '') + '"><input type="checkbox" data-v="' + escHtml(o.value) + '"' + (on ? ' checked' : '') + '>' +
             '<span class="cp-lo-dot" style="background:' + panel.color + '"></span>' +
-            '<span class="cp-lo-name">' + escHtml(o.value) + '</span><span class="cp-lo-count">' + o.count + '</span></label>';
+            '<span class="cp-lo-name">' + escHtml(o.value) + note + '</span><span class="cp-lo-count">' + o.count + '</span></label>';
         });
         listEl.innerHTML = html || '<div class="cp-cards-empty">Nenhum valor corresponde à busca.</div>';
         var sc = document.getElementById('cp-cfg-selcount');
@@ -720,7 +770,7 @@ export function createCP(deps) {
           panel.criterion = criterionEl.value;
           sel = [];
           panel.__filterSel = [];
-          opts = cachedData ? strategyOf(panel).options(cachedData.cards) : [];
+          opts = buildOptions();
           commit();
           render();
         });

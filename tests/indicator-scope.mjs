@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { exclusionIds, scopeIndicatorData } from '../js/indicator-scope.js';
+import { exclusionIds, scopeIndicatorData, flaggedCardIds, legacyExclusionKeys, CARD_EXCLUSION_KEY } from '../js/indicator-scope.js';
 
 const data = {
   cards: [{ id: 'activity' }, { id: 'reference' }],
@@ -24,4 +24,16 @@ assert.deepEqual(scopeIndicatorData(data, new Set(['activity', 'reference'])).ca
 // Exclusion remains valid if a card later becomes complete or is archived.
 assert.equal(scopeIndicatorData({cards: [{id:'reference', isConforme:true}], archived:[]}, ids).cards.length, 0);
 assert.equal(scopeIndicatorData({cards: [], archived:[{id:'reference'}]}, ids).archived.length, 0);
+// Card-scoped flags read from REST `pluginData=true`.
+const flagged = flaggedCardIds([
+  { id: 'a', pluginData: [{ access: 'shared', value: JSON.stringify({ [CARD_EXCLUSION_KEY]: true, other: 1 }) }] },
+  { id: 'b', pluginData: [{ access: 'shared', value: JSON.stringify({ [CARD_EXCLUSION_KEY]: false }) }] },
+  { id: 'c', pluginData: [{ access: 'private', value: JSON.stringify({ [CARD_EXCLUSION_KEY]: true }) }] },
+  { id: 'd', pluginData: [{ access: 'shared', value: '{broken ' + CARD_EXCLUSION_KEY }] },
+  { id: 'e', pluginData: [{ access: 'shared', value: JSON.stringify({ automationCache: {} }) }] },
+  { id: 'f' }
+]);
+assert.deepEqual([...flagged], ['a']);
+assert.deepEqual(legacyExclusionKeys({ indicatorExcluded_x: true, indicatorExcluded_y: false, dailySnaps: {} }),
+  ['indicatorExcluded_x', 'indicatorExcluded_y'], 'false keys are cleaned up too');
 console.log('Indicator scope: exclusion, archive, restoration and per-card throughput passed');

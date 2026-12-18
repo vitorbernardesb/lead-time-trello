@@ -68,7 +68,7 @@
 import { uiIcon } from './js/ui-icons.js';
 import { TRELLO_TOKEN, apiUrl } from './js/trello-api.js';
 import { FLOW_LISTS, PRODUCAO_ATIVA, ETAPAS_PRE_ENTREGA, NIVEIS_ESFORCO, PRIMEIRA_ENTREGA_EPOCH, DEFAULT_SLA, DEFAULTS, COR_NIVEL } from './js/config.js';
-import { EXCLUSION_PREFIX, exclusionIds } from './js/indicator-scope.js';
+import { EXCLUSION_PREFIX, CARD_EXCLUSION_KEY, exclusionIds, legacyExclusionKeys, flaggedCardIds } from './js/indicator-scope.js';
 import { t, cachedData, setCachedData, ignoredIndicatorIds, setIgnoredIndicatorIds, renderedTabs, resetRenderedTabs } from './js/state.js';
 import { conclusionDayKey, latestConclusionFromActions, selectCompletedCards, groupCompletedCards, throughputForPeriod, monthlyThroughputTarget } from './js/throughput.js';
 import { readHistoryCache, writeHistoryCache, loadCardHistories } from './js/history-loader.js';
@@ -620,7 +620,9 @@ import { createMSP } from './js/msproject.js';
         // idMembers adicionado de forma ADITIVA: alimenta só o campo "Responsáveis" do
         // módulo de Análises Personalizadas. Nenhum KPI/fórmula lê este campo.
         fetchWithRetry('/boards/'+boardId+'/cards?filter=' + scope + '&fields=' +
-          (scope === 'closed' ? 'name,due,dueComplete,dateLastActivity,labels,idList,idMembers,shortUrl,closed' : 'name,desc,due,dueComplete,dateLastActivity,labels,idList,idMembers,shortUrl,closed') + '&customFieldItems=true', token),
+          (scope === 'closed' ? 'name,due,dueComplete,dateLastActivity,labels,idList,idMembers,shortUrl,closed' : 'name,desc,due,dueComplete,dateLastActivity,labels,idList,idMembers,shortUrl,closed') + '&customFieldItems=true' +
+          // Arquivados: a exclusão dos indicadores fica no pluginData de cada card.
+          (scope === 'closed' ? '&pluginData=true' : ''), token),
         // membros do board (nome legível) — busca leve, uma vez por load; só para exibição.
         fetchWithRetry('/boards/'+boardId+'/members?fields=fullName,username', token)
       ];
@@ -900,7 +902,8 @@ import { createMSP } from './js/msproject.js';
           for (var pi2 = 0; pi2 < processed.length; pi2++) {
             (processed[pi2].isArchived ? archivedCards : openCards).push(processed[pi2]);
           }
-          return { cards: openCards, archived: archivedCards, throughput: throughput, throughputByCard: throughputByCard };
+          return { cards: openCards, archived: archivedCards, throughput: throughput, throughputByCard: throughputByCard,
+            excludedIds: scope === 'closed' ? Array.from(flaggedCardIds(allBoardCards)) : [] };
         });
       });
     });
@@ -1381,6 +1384,84 @@ import { createMSP } from './js/msproject.js';
     }
   }
 
+  // ─── ESCOPO DOS INDICADORES (cards ignorados) ───
+  // A exclusão é gravada no pluginData do PRÓPRIO card. O pluginData do board tem um
+  // único orçamento (~8 KB) dividido com snapshots, configuração e painéis; quando ele
+  // enche, toda chave nova é recusada pelo Trello e o "Ignorar" deixava de salvar.
+  var currentBoardId = null;
+  var legacyExcludedIds = new Set();   // formato antigo (chave por card no board)
+  var archivedExcludedIds = new Set(); // vem do fetch de arquivados (pluginData=true)
+  var exclusionMigration = Promise.resolve();
+
+  function unionSets() {
+    var out = new Set();
+    Array.prototype.forEach.call(arguments, function(s) { s.forEach(function(v) { out.add(v); }); });
+    return out;
+  }
+  // Leve (só id + pluginData dos abertos) e sempre fresca: outra pessoa pode ter
+  // ignorado um card desde o último cache.
+  function fetchOpenExclusions(token, boardId) {
+    return fetchWithRetry('/boards/' + boardId + '/cards/open?fields=id&pluginData=true', token).then(function(cards) {
+      if (!Array.isArray(cards)) throw new Error('O Trello retornou dados incompletos. Tente atualizar novamente.');
+      return flaggedCardIds(cards);
+    });
+  }
+  // Mantém o resumo de arquivados (IndexedDB) coerente com a opção recém-salva.
+  function patchArchivedExclusions(boardId, ids, excluded) {
+    var key = 'archived-summary:' + boardId;
+    return readHistoryCache(key).then(function(saved) {
+      if (!saved || !Array.isArray(saved.excludedIds)) return; // sem o campo: será rebuscado
+      var set = new Set(saved.excludedIds);
+      ids.forEach(function(id) { if (excluded) set.add(id); else set.delete(id); });
+      saved.excludedIds = Array.from(set);
+      return writeHistoryCache(key, saved);
+    });
+  }
+  // Move as chaves antigas do board para o card e libera o espaço do board.
+  // Melhor esforço: o que não migrar continua sendo lido do formato antigo.
+  function migrateLegacyExclusions(boardId, boardData) {
+    var keys = legacyExclusionKeys(boardData);
+    if (!keys.length) return Promise.resolve();
+    var ids = Array.from(exclusionIds(boardData));
+    return Promise.all(ids.map(function(id) {
+      return t.set(id, 'shared', CARD_EXCLUSION_KEY, true).then(function() { return id; }, function(err) {
+        console.warn('[ESCOPO] Não foi possível migrar a exclusão do card', id, err && err.message ? err.message : String(err));
+        return null;
+      });
+    })).then(function(results) {
+      var migrated = results.filter(Boolean);
+      var removable = keys.filter(function(k) {
+        var id = k.slice(EXCLUSION_PREFIX.length);
+        return boardData[k] !== true || migrated.indexOf(id) !== -1;
+      });
+      return patchArchivedExclusions(boardId, migrated, true).then(function() {
+        if (!removable.length) return;
+        return t.remove('board', 'shared', removable).then(function() {
+          migrated.forEach(function(id) { legacyExcludedIds.delete(id); });
+        });
+      });
+    }).catch(function(err) {
+      console.warn('[ESCOPO] Migração das exclusões antigas não concluída:', err && err.message ? err.message : String(err));
+    });
+  }
+  function saveCardExclusion(id, excluded) {
+    // Espera a migração para ela não regravar um card que acabou de ser reincluído.
+    return exclusionMigration.then(function() {
+      return excluded
+        ? t.set(id, 'shared', CARD_EXCLUSION_KEY, true)
+        : t.remove(id, 'shared', CARD_EXCLUSION_KEY);
+    }).then(function() {
+      // Uma chave antiga no board manteria o card ignorado no próximo carregamento.
+      if (excluded || !legacyExcludedIds.has(id)) return;
+      return t.remove('board', 'shared', EXCLUSION_PREFIX + id).then(function() { legacyExcludedIds.delete(id); });
+    }).then(function() {
+      var isArchived = cachedData && cachedData.allArchived.some(function(c) { return c.id === id; });
+      if (!isArchived || !currentBoardId) return;
+      if (excluded) archivedExcludedIds.add(id); else archivedExcludedIds.delete(id);
+      return patchArchivedExclusions(currentBoardId, [id], excluded).catch(function() {});
+    });
+  }
+
   var indicatorSaving = false;
   function renderIndicatorTable(cachedAt) {
     var el = document.getElementById('indicator-table-host');
@@ -1431,8 +1512,9 @@ import { createMSP } from './js/msproject.js';
         status.textContent = 'Salvando opção…';
         indicatorSaving = true;
         try {
-          await t.set('board', 'shared', EXCLUSION_PREFIX + id, ignored);
+          await saveCardExclusion(id, ignored);
         } catch (err) {
+          console.warn('[ESCOPO] Falha ao salvar a opção do card', id, err && err.message ? err.message : String(err));
           indicatorSaving = false;
           renderIndicatorTable(cachedAt);
           status = document.getElementById('indicator-scope-status');
@@ -2123,16 +2205,22 @@ import { createMSP } from './js/msproject.js';
   function loadArchivedData(token, boardId, force) {
     if (archiveLoading) return archiveLoading;
     showArchiveStatus('Indicadores principais prontos. Carregando arquivados para a primeira entrega…');
-    archiveLoading = readHistoryCache('archived-summary:' + boardId).then(function(saved) {
-      if (!force && saved && Date.now() - saved.cachedAt < CACHE_TTL) return saved;
+    // Aguarda a migração das exclusões antigas para não ler arquivados pela metade.
+    archiveLoading = exclusionMigration.then(function() {
+      return readHistoryCache('archived-summary:' + boardId);
+    }).then(function(saved) {
+      // Resumos antigos não têm excludedIds: rebusca para ler as exclusões dos arquivados.
+      if (!force && saved && Array.isArray(saved.excludedIds) && Date.now() - saved.cachedAt < CACHE_TTL) return saved;
       return fetchData(token, boardId, { scope: 'closed', progress: function(message) {
         showArchiveStatus('Primeira entrega — ' + message);
       }}).then(function(data) {
-        var summary = { archived: data.archived, cachedAt: Date.now() };
+        var summary = { archived: data.archived, excludedIds: data.excludedIds, cachedAt: Date.now() };
         void writeHistoryCache('archived-summary:' + boardId, summary);
         return summary;
       });
     }).then(function(data) {
+      archivedExcludedIds = new Set(data.excludedIds || []);
+      setIgnoredIndicatorIds(unionSets(ignoredIndicatorIds, archivedExcludedIds));
       // A conclusão do histórico nunca substitui os indicadores abertos já exibidos.
       setCachedData(Object.assign({}, cachedData, { allArchived: data.archived, archived: data.archived }));
       resetRenderedTabs();
@@ -2157,10 +2245,17 @@ import { createMSP } from './js/msproject.js';
 
     var token = TRELLO_TOKEN, boardId, config;
     realtimeLoading = t.board('id')
-      .then(function(board) { boardId = board.id; return t.get('board', 'shared'); })
-      .then(function(boardData) {
+      .then(function(board) {
+        boardId = currentBoardId = board.id;
+        return Promise.all([t.get('board', 'shared'), fetchOpenExclusions(token, boardId)]);
+      })
+      .then(function(results) {
+        var boardData = results[0];
         config = mergeConfig(boardData && boardData.healthConfig);
-        setIgnoredIndicatorIds(exclusionIds(boardData));
+        legacyExcludedIds = exclusionIds(boardData);
+        // Arquivados já conhecidos entram de imediato; o fetch de arquivados os atualiza.
+        setIgnoredIndicatorIds(unionSets(legacyExcludedIds, results[1], archivedExcludedIds));
+        exclusionMigration = migrateLegacyExclusions(boardId, boardData);
 
         if (!forceRefresh) {
           var cache = readCache(boardId);

@@ -16,9 +16,18 @@ await context.addInitScript(()=>{
  if(location.search.includes('empty')) cards=[];
  localStorage.setItem('leadtime_cache_demo',JSON.stringify({cards,cachedAt:Date.now(),archived:[],throughput:{'Em andamento 💪':2},throughputByCard:{card3:{'Em andamento 💪':2}}}));
  const snapshots={};for(let m=6;m<=9;m++)snapshots['snapshot_2026_'+String(m).padStart(2,'0')]={score:60+m*2,kpi1:10+m,kpi2:20+m,kpi3:3,kpi4:12,kpi5:90,kpi6:8,totalCards:24,savedAt:ago(30*(9-m))};
- const data={...snapshots,customPanels:[{id:'aurora',name:'Cliente Aurora',color:'#059669',criterion:'labels',values:['Cliente Aurora'],updatedAt:Date.now()}]};
- Object.assign(data,JSON.parse(sessionStorage.getItem('qa-board-options') || '{}'));
- const t={board:async()=>({id:'demo',name:'Board de demonstração'}),get:async(a,b,key)=>key?data[key]:data,set:async(a,b,key,value)=>{if(window.qaFailSave) throw Error('Simulated save failure');data[key]=value;if(key.startsWith('indicatorExcluded_')){const saved=JSON.parse(sessionStorage.getItem('qa-board-options')||'{}');saved[key]=value;sessionStorage.setItem('qa-board-options',JSON.stringify(saved));}},alert:async()=>{},showCard:async()=>{},sizeTo:async()=>{},getContext:()=>({board:'demo'}),member:async()=>({id:'demo'})};
+ // 'Etiqueta apagada' simula uma etiqueta excluída no Trello que continua salva no painel.
+ const data={...snapshots,customPanels:JSON.parse(sessionStorage.getItem('qa-panels')||'null')||[{id:'aurora',name:'Cliente Aurora',color:'#059669',criterion:'labels',values:['Cliente Aurora','Etiqueta apagada'],updatedAt:Date.now()}]};
+ window.qaBoardData=data;
+ // Exclusões ficam no pluginData de cada card; o REST de cards abertos as devolve.
+ const cardFlags=JSON.parse(sessionStorage.getItem('qa-card-flags')||'{}');
+ const saveFlags=()=>sessionStorage.setItem('qa-card-flags',JSON.stringify(cardFlags));
+ const realFetch=window.fetch.bind(window);
+ window.fetch=(url,opts)=>{const u=new URL(String(url));
+  if(u.hostname==='api.trello.com'&&u.pathname.endsWith('/cards/open')&&u.searchParams.get('pluginData')==='true')
+   return Promise.resolve(new Response(JSON.stringify(cards.map(c=>({id:c.id,pluginData:cardFlags[c.id]?[{idPlugin:'qa',access:'shared',value:JSON.stringify({leadTimeIndicatorExcluded:true})}]:[]}))),{headers:{'content-type':'application/json'}}));
+  return realFetch(url,opts);};
+ const t={board:async()=>({id:'demo',name:'Board de demonstração'}),get:async(a,b,key)=>key?data[key]:data,set:async(scope,b,key,value)=>{if(window.qaFailSave) throw Error('Simulated save failure');if(scope==='board'){data[key]=value;if(key==='customPanels')sessionStorage.setItem('qa-panels',JSON.stringify(value));}else if(key==='leadTimeIndicatorExcluded'){cardFlags[scope]=value;saveFlags();}},remove:async(scope,b,keys)=>{if(window.qaFailSave) throw Error('Simulated save failure');[].concat(keys).forEach(k=>{if(scope==='board')delete data[k];else if(k==='leadTimeIndicatorExcluded'){delete cardFlags[scope];saveFlags();}});},alert:async()=>{},showCard:async()=>{},sizeTo:async()=>{},getContext:()=>({board:'demo'}),member:async()=>({id:'demo'})};
  window.TrelloPowerUp={iframe:()=>t};
 });
 const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
@@ -100,6 +109,27 @@ await page.setViewportSize({width:1440,height:1000}); await page.locator('.kpi-m
  await page.locator('.hist-tile[data-hist="kpi4"]').press('Enter');
  await page.getByText('Nenhum card concluído neste período.',{exact:true}).waitFor(); await page.keyboard.press('Escape');
  console.log('History throughput: totals, grouping controls, tooltip, keyboard drill-down and mobile layout passed');
+ // Etiqueta apagada no Trello: aparece como não encontrada e pode ser removida.
+ await page.locator('[data-tab="custom"]').click(); await page.waitForSelector('.cp-label-stale');
+ assert.equal(await page.locator('.cp-label-stale').count(),1);
+ await page.locator('.cp-panel [data-act="config"]').click(); await page.waitForSelector('#cp-cfg-labels');
+ const staleOpt=page.locator('#cp-cfg-labels input[data-v="Etiqueta apagada"]');
+ assert.equal(await staleOpt.isChecked(),true,'Deleted label is listed so it can be unchecked');
+ assert.match(await page.locator('.cp-label-opt-missing').innerText(),/não encontrada no board/);
+ await staleOpt.uncheck(); await page.waitForTimeout(500);
+ assert.deepEqual(await page.evaluate(()=>window.qaBoardData.customPanels[0].values),['Cliente Aurora']);
+ assert.equal(await page.evaluate(()=>Object.keys(window.qaBoardData.customPanels[0]).some(k=>k.startsWith('__'))),false,'UI state is not persisted');
+ await page.keyboard.press('Escape'); await page.waitForSelector('.cp-overlay',{state:'detached'});
+ assert.equal(await page.locator('.cp-label-stale').count(),0);
+ await page.reload(); await page.waitForSelector('#score-hero'); await page.locator('[data-tab="custom"]').click(); await page.waitForSelector('.cp-label-chip');
+ assert.equal(await page.locator('.cp-label-stale').count(),0,'Removal survives reload');
+ // Remoção direta pelo chip.
+ await page.evaluate(()=>sessionStorage.setItem('qa-panels',JSON.stringify([{id:'aurora',name:'Cliente Aurora',color:'#059669',criterion:'labels',values:['Cliente Aurora','Etiqueta apagada'],updatedAt:Date.now()}])));
+ await page.reload(); await page.waitForSelector('#score-hero'); await page.locator('[data-tab="custom"]').click(); await page.waitForSelector('.cp-label-stale');
+ await page.getByRole('button',{name:'Remover Etiqueta apagada do painel'}).click();
+ assert.equal(await page.locator('.cp-label-stale').count(),0);
+ assert.deepEqual(await page.evaluate(()=>window.qaBoardData.customPanels[0].values),['Cliente Aurora']);
+ console.log('Custom panels: deleted label can be unchecked in settings or removed from the chip, and it persists');
  await page.goto('http://127.0.0.1:8765/dashboard.html?empty'); await page.waitForSelector('#score-hero'); assert.equal(await page.locator('#alert-banner').isDisabled(),true); assert.equal(await page.locator('.kpi-value').first().textContent(),'Sem dados'); await page.screenshot({path:path.join(out,'empty.png'),fullPage:true});
  assert.deepEqual(errors,[]); console.log('All smoke checks passed; no browser exceptions'); await browser.close();
 })().catch(e=>{console.error(e);process.exit(1)});
